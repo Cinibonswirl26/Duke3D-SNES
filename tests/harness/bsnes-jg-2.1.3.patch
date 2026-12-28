@@ -1,5 +1,5 @@
 diff --git a/src/coprocessor/superfx.cpp b/src/coprocessor/superfx.cpp
-index 309f75a..880cd8e 100644
+index 309f75a..18628c2 100644
 --- a/src/coprocessor/superfx.cpp
 +++ b/src/coprocessor/superfx.cpp
 @@ -25,6 +25,20 @@
@@ -36,7 +36,7 @@ index 309f75a..880cd8e 100644
  
  uint8_t SuperFX::CPUROM::read(unsigned addr, uint8_t data) {
    if(superfx.regs.sfr.flag.g && superfx.regs.scmr.ron) {
-+    if((addr & 0x7fe0) != 0x7fe0) { slip_bus_rom++; slip_bus_last = addr; }
++    if((addr & ~0x1fu) != 0x7fe0) { slip_bus_rom++; slip_bus_last = addr; }
      return vector[addr & 15];
    }
    return superfx.rom.read(addr, data);

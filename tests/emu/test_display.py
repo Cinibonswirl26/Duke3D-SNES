@@ -20,6 +20,8 @@ FIELDS = int(os.environ.get("SLIPWAY_FIELDS", 3600))
 ROM = ROOT / "build/display.sfc"
 # bsnes-jg with strict and stock memory timing, then two unrelated emulators.
 RUNS = [("bsnes-jg", 5), ("bsnes-jg", 0), ("mesen-s", 0), ("mednafen_supafaust", 0)]
+# Frames per field, just under what this ROM reaches: a driver that wastes time fails.
+RATE = dict(tall=0.29, wide=0.27, both=0.27)
 
 
 def start(core, ram_cost, tall):
@@ -41,13 +43,13 @@ def start(core, ram_cost, tall):
 
 
 def first_frame(m, seen, shape):
-    """Run until frame 0 is on screen; returns its sprite position."""
+    """Run until something is on screen. It must be frame 0, whole; returns its sprite
+    position, or None."""
     for _ in range(60):
         m.run()
         got = seen()
-        near = got.any() and [k for k in range(60) if np.array_equal(got, picture.field(shape, 0, k))]
-        if near:
-            return near[0]
+        if got.any():
+            return next((k for k in range(60) if np.array_equal(got, picture.field(shape, 0, k))), None)
     return None
 
 
@@ -61,7 +63,7 @@ def watch(shape_name, fields, ram_cost, core="bsnes-jg"):
 
     sprites = first_frame(m, seen, shape)
     if sprites is None:
-        return dict(error="frame 0 never appeared")
+        return dict(error="frame 0 was not the first thing on screen")
     frame, bad, changes, first_bad = 0, 0, [], None
     top = (m.frame().shape[0] - 224) // 2
     outside = m.frame()[:top].any() or m.frame()[top + 224:].any()
@@ -94,16 +96,15 @@ def switch(fields, ram_cost, core):
     m, seen = start(core, ram_cost, False)
     sprites = first_frame(m, seen, shapes[1])
     if sprites is None:
-        return dict(error="frame 0 never appeared")
-    presses = emu.Presses(m, f"{core} {ram_cost}")
-    wide, frame, black, changes, waits, wrong = 1, 0, 0, 0, [], []
-    since = None                                # fields since a press not yet answered
+        return dict(error="frame 0 was not the first thing on screen")
+    presses = emu.Presses(m, f"{core} {ram_cost}", 12, 40)      # test_draw has closer ones
+    wide, frame, black, changes, wrong = 1, 0, 0, 0, []
+    asked, waits = [], []                       # presses not yet answered; fields each one took
     for i in range(fields):
-        before = presses.count
-        presses.field()
+        if presses.field(last=i > fields - 30):
+            asked.append(i)
         m.run()
         sprites += 1
-        since = 0 if presses.count > before else since if since is None else since + 1
         got = seen()
         if not got.any():
             black += 1
@@ -113,15 +114,17 @@ def switch(fields, ram_cost, core):
             if black != 1 + shape.wide or not np.array_equal(got, picture.field(shape, frame + 1, sprites)):
                 wrong.append((i, frame, "after black", black))
             wide, frame, black, changes = int(shape.wide), frame + 1, 0, changes + 1
-            waits.append(since)
-            since = None
+            if asked:
+                waits.append(i - asked.pop(0))
+            else:
+                wrong.append((i, frame, "changed without a press"))
         elif np.array_equal(got, picture.field(shapes[wide], frame + 1, sprites)):
             frame += 1
         elif not np.array_equal(got, picture.field(shapes[wide], frame, sprites)):
             wrong.append((i, frame, "wide" if wide else "tall"))
     return dict(wrong=len(wrong), first_wrong=wrong[:3], presses=presses.count, changes=changes,
-                pending=since is not None, slowest=max((w for w in waits if w is not None), default=0), frames=frame,
-                bus=(m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else (0, 0))
+                slowest=max(waits, default=0), frames=frame,
+                bus=(m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else None)
 
 
 class Display(unittest.TestCase):
@@ -146,15 +149,17 @@ class Display(unittest.TestCase):
     def test_no_wrong_or_torn_pixels(self):
         def test(shape, r):
             self.assertEqual((r["bad_fields"], r["first_bad"], r["outside"]), (0, None, False))
-            self.assertGreater(r["frames"], FIELDS // 8)
+            self.assertGreater(r["frames"], FIELDS * RATE["wide" if shape.wide else "tall"])
         self.check(test)
 
     def test_changing_shape_at_any_moment(self):
         for (_, cost, core), r in self.switched.items():
             with self.subTest(core=core, ram_read_cost=cost):
                 self.assertNotIn("error", r)
-                self.assertEqual((r["wrong"], r["first_wrong"], r["bus"]), (0, [], (0, 0)))
-                self.assertEqual(r["changes"], r["presses"] - r["pending"])
+                self.assertEqual((r["wrong"], r["first_wrong"]), (0, []))
+                self.assertIn(r["bus"], (None, (0, 0)))
+                self.assertEqual(r["changes"], r["presses"])
+                self.assertGreater(r["frames"], FIELDS * RATE["both"])
                 self.assertGreater(r["changes"], FIELDS // 60)
                 self.assertLessEqual(r["slowest"], 15)          # a quarter of a second
 

@@ -12,6 +12,7 @@
 .exportzp stage, rom_byte, ram_byte
 
 ROM_READS  = 100
+TOP_READS  = 10                 ; where interrupt vectors would be, but in another bank
 RAM_READS  = 50
 RAM_WRITES = 25
 
@@ -47,6 +48,12 @@ main:
   sta rom_byte
   dex
   bne @rom
+  ldx #TOP_READS
+@top:
+  lda f:$41FFE1
+  sta rom_byte
+  dex
+  bne @top
   ldx #RAM_READS
 @ram:
   lda f:$700100

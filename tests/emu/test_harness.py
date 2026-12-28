@@ -19,7 +19,7 @@ class Harness(unittest.TestCase):
                 break
         self.assertEqual(m.wram[lab["stage"]], 2, "the ROM did not finish")
         # The same numbers as in tests/rom/trespass/main.s
-        self.assertEqual((m.counter("bus_rom"), m.counter("bus_ram")), (100, 50 + 25))
+        self.assertEqual((m.counter("bus_rom"), m.counter("bus_ram")), (100 + 10, 50 + 25))
         self.assertEqual(m.cart[0x100], 0x5A, "a write to RAM the GSU owns must be dropped")
 
 

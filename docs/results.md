@@ -27,8 +27,8 @@ Wide needs two blanking periods per picture, so it can never exceed 30 pictures 
 
 **Correction.** When M1 and M2 were first reported, the count of illegal bus accesses missed
 every read by the CPU: the emulator took a shortcut past the check, and only writes were seen.
-That is fixed. `tests/emu/test_harness.py` now runs a ROM that breaks the rules 175 times and
-expects a count of exactly 175 (the old check found 25). The results above and below were then
+That is fixed. `tests/emu/test_harness.py` now runs a ROM that breaks the rules 185 times and
+expects a count of exactly 185 (the old check found 25). The results above and below were then
 measured again and are still 0.
 
 ## M2: walls, floors and enemies
@@ -42,7 +42,7 @@ RAM byte read, which emulators leave out.
 |---|---|---|
 | Views on the test path that differ from the reference by any byte | 0 of 516 | 0 of 516 |
 | Random piece lists that differ | 0 of 150 | 0 of 150 |
-| Wrong 3D windows on screen along the path, in each of three emulators | 0 | 0 |
+| Wrong fields on screen along the path, in each of three emulators | 0 | 0 |
 | Clocks per wall pixel (limit 11.5) | 10.0 | 11.0 |
 | Clocks per wall column, average over the path (limit 400) | 390 | 399 |
 | ... texture does not repeat, near / far wall | 355 / 340 | 366 / 350 |
@@ -57,24 +57,25 @@ in a typical view and 0.8 in the busiest one for the 3D geometry, which is not w
 the piece lists are prepared on a PC by `tools/portal.py`. **So 20 pictures a second is still a
 forecast until M4.**
 
-The on-screen check leaves out the areas behind the hand-held tool and the sight; hardware
-sprites are checked by the M1 test.
+The on-screen check compares every pixel, with the hand-held tool, the sight and the status bar.
 
 ## Changing the window shape while playing
 
 One ROM holds both shapes and Select switches between them. **Pass condition, set for this
 change: every field on screen is a whole picture in one shape, or black for exactly as long as
 the first upload takes; no picture is left out; every press counts once. Met in three
-emulators**, with Select pressed at random moments, also while the GSU was drawing and while a
-picture was being uploaded.
+emulators**, with Select pressed at random moments while random other buttons were held. In the
+scene, 113 of the presses came while an earlier change was still under way.
 
 | | Display test | Scene |
 |---|---|---|
-| Shape changes, all emulators together | 544 | 183 |
+| Shape changes, all emulators together | 568 | 465 |
 | Wrong fields | 0 | 0 |
 | Longest time from pressing to the new shape (limit 15 fields) | 12 fields | 9 fields, 0.15 s |
 | Black fields: to tall / to wide | 1 / 2 | 1 / 2 |
 
+- The game looks for Select once per picture, so two presses during the same picture count as one.
+  Presses at least 6 fields (0.1 s) apart were never lost in the scene.
 - Cost: 32 KB of ROM for a second copy of the drawing code and tables, 20 KB of it used. Drawing
   speed did not change.
 - The game starts in the wide shape. It does not remember the choice after power-off; that can

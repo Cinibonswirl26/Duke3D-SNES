@@ -233,46 +233,60 @@ def enemy_size(shape, body_heights):
 
 
 # --- on screen ----------------------------------------------------------------
-def scene_screen(shape, palette, hud):
-    """Functions that give scanlines 1-224 for a view, and hide what sprites cover."""
-    view = tables.View(shape)
+def sprite_tile(chars, n):
+    """A 16x16 sprite as colour numbers, from the 4-bit tiles in the ROM."""
+    def tile(n):
+        bits = np.unpackbits(chars[n * 32:n * 32 + 32].reshape(2, 8, 2), axis=2).reshape(2, 8, 2, 8)
+        return bits[0, :, 0] + 2 * bits[0, :, 1] + 4 * bits[1, :, 0] + 8 * bits[1, :, 1]
+    return np.block([[tile(n), tile(n + 1)], [tile(n + 16), tile(n + 17)]])
+
+
+def scene_picture(shape, rom):
+    """A function giving scanlines 1-224, exactly, for a view and a field number."""
+    view, video = tables.View(shape), rom.bank(build.VIDEO)
+    palette = video[0x5800:0x5A00].view("<u2").astype(int)
     top, lines, left = (9, 176, 0) if view.wide else (33, 128, 16)
-    end = top - 1 + lines
-    clear = np.ones((224, 256), bool)
-    clear[end - 64:end, 130:204] = False                                    # the tool
-    clear[top - 1 + lines // 2 - 11:top - 1 + lines // 2 + 11, 118:138] = False  # the sight
-    blank = np.zeros((224, 256), int)
-    blank[end:end + 32] = palette[np.where(hud, 112 + hud, 0)]
+    end = top - 1 + lines                       # row of the first status bar line
+    hud = statusbar.build()
+    chars = video[0x6000:0x8000]
+    tool = np.block([[sprite_tile(chars, row * 32 + col * 2) for col in range(4)] for row in range(4)])
+    sight = sprite_tile(chars, 8)
 
     @functools.lru_cache(maxsize=4)
-    def picture(i):
-        out = blank.copy()
+    def still(i):
+        out = np.zeros((224, 256), int)
         out[top - 1:end, left:left + view.w * 2] = \
             palette[PATH[shape][i % VIEWS]["want"]].repeat(2, 1).repeat(lines // view.h, 0)
-        return np.where(clear, out, 0)
+        out[end:end + 32] = palette[np.where(hud, 112 + hud, 0)]
+        return out
 
-    return picture, lambda px: np.where(clear, px, 0)
+    def sway(i):                                # 0 to 7 and back in 32 steps
+        return (i * (31 - i) * 7 + 120) // 240 if i < 16 else 7 - ((i - 16) * (47 - i) * 7 + 120) // 240
+
+    def picture(i, field):
+        out, step = still(i).copy(), field // 2 % 32
+        for px, colours, x, y in ((sight, 208, 120, (top - 1 + end) // 2 - 8),
+                                  (tool, 192, 132 + sway(step), end + 1 - 60 + sway(2 * step % 32))):
+            area = out[y:min(y + len(px), end), x:x + len(px)]          # none over the status bar
+            px = px[:len(area)]
+            np.copyto(area, palette[colours + px], where=px != 0)
+        return out
+
+    return picture
 
 
-def screen(shape, core, cost, first, count):
-    """Play the path normally and compare the whole screen in every field, except
-    behind the tool and the sight: test_display checks sprites.
+def screen(shape, core, cost, count):
+    """Play the path normally and compare every pixel of every field.
 
     Uploads and bus loans now fall anywhere in a drawing job. With shape "both",
-    Select is pressed at random moments; the path must go on without a gap."""
+    Select is pressed at random moments, also during a change, and the path must go
+    on without a gap."""
     both = shape == "both"
-    names = SHAPES if both else (shape,)
-    rom, lab = Rom(names[0]), emu.labels(ROOT / "build/scene.lbl")
-    palette = rom.bank(build.VIDEO)[0x5800:0x5A00].view("<u2").astype(int)
-    hud = statusbar.build()
-    parts = {s: scene_screen(s, palette, hud) for s in names}
-    m = emu.Bsnes(rom.path, ram_read_cost=cost) if core == "bsnes-jg" else emu.Libretro(rom.path, core)
     now = "wide" if both else shape
+    rom = Rom(now)
+    pictures = {s: scene_picture(s, rom) for s in (SHAPES if both else (shape,))}
+    m = emu.Bsnes(rom.path, ram_read_cost=cost) if core == "bsnes-jg" else emu.Libretro(rom.path, core)
     m.pad(*SHAPE_KEYS[now])
-    if first:                                   # only possible where work RAM is visible
-        while m.counter("go_count") == 0:
-            m.wram[lab["view_no"]], m.wram[lab["view_no"] + 1] = first & 255, first >> 8
-            m.run()
 
     def got():
         f = m.frame()
@@ -280,53 +294,58 @@ def screen(shape, core, cost, first, count):
         f = emu.five_bit(f[at:at + 224, ::f.shape[1] // 256])
         return f[..., 0] | f[..., 1] << 5 | f[..., 2] << 10
 
-    def shows(s, i):
-        return np.array_equal(parts[s][1](pic), parts[s][0](first + i))
+    t, phases = 0, list(range(64))              # the sway may be anywhere in its cycle at first
 
-    tool = set()
+    def shows(i):
+        fit = [p for p in phases if np.array_equal(pic, pictures[now](i, p + t))]
+        phases[:] = fit or phases
+        return bool(fit)
+
     for _ in range(80):
         m.run()
         pic = got()
-        if shows(now, 0):
+        if pic.any():
             break
-    else:
-        return dict(error="the first view never appeared")
-    presses = emu.Presses(m, core) if both else None
+    if not shows(0):
+        return dict(error="the first view, whole, was not the first thing on screen")
+    presses = emu.Presses(m, core, 6, 16) if both else None
     done, wrong, since, black, changes, gaps = 0, [], 0, 0, 0, collections.Counter()
-    pressed, waits = None, [0]                  # fields from a press to the new shape
+    asked, waits, during = [], [], 0            # presses not yet answered; fields each one took
     while done < count:
-        if both:
-            before = presses.count
-            presses.field()
-            pressed = 0 if presses.count > before else None if pressed is None else pressed + 1
+        t += 1
+        if both and presses.field(last=done > count - 10):
+            during += bool(asked)
+            asked.append(t)
         m.run()
         since += 1
-        if m.wram is not None:
-            tool.add(int(m.wram[lab["gun_x"]]))
         pic = got()
         if both and not pic.any():
             black += 1
             continue
         if black:
             now = "tall" if now == "wide" else "wide"
-            if black != 1 + (now == "wide") or not shows(now, done + 1):
-                wrong.append((first + done, f"{now} after {black} black fields"))
+            if black != 1 + (now == "wide") or not shows(done + 1):
+                wrong.append((done, f"{now} after {black} black fields"))
             changes, black = changes + 1, 0
-            waits.append(pressed)
-            pressed = None
-        elif not shows(now, done + 1):          # tested first: a still camera repeats a view
-            if not shows(now, done):
-                wrong.append((first + done, now))
+            if asked:
+                waits.append(t - asked.pop(0))
+            else:
+                wrong.append((done, "changed without a press"))
+        elif not shows(done + 1):               # tested first: a still camera repeats a view
+            if not shows(done):
+                wrong.append((done, now))
             if since > 12:
-                wrong.append((first + done, "the picture stopped changing"))
+                wrong.append((done, "the picture stopped changing"))
                 break
             continue
         done += 1
         gaps[since] += 1
         since = 0
-    bus = (m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else (0, 0)
-    return dict(wrong=len(wrong), first_wrong=wrong[:3], views=done, gaps=dict(gaps), bus=bus,
-                tool=sorted(tool), changes=changes, slowest=max(waits), presses=presses.count if both else 0)
+    out = dict(wrong=len(wrong), first_wrong=wrong[:3], views=done, gaps=dict(gaps),
+               bus=(m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else None)
+    if both:
+        out.update(changes=changes, slowest=max(waits, default=0), presses=presses.count, during=during)
+    return out
 
 
 class Draw(unittest.TestCase):
@@ -345,7 +364,7 @@ class Draw(unittest.TestCase):
             jobs[s, "enemy"] = (enemy_size, s, 8)
         for s in (*SHAPES, "both"):
             for core, cost in CORES.items():
-                jobs[s, core] = (screen, s, core, cost, 0, VIEWS - 1)
+                jobs[s, core] = (screen, s, core, cost, VIEWS - 1)
         cls.got = dict(zip(jobs, emu.parallel(list(jobs.values()), timeout=600)))
 
     def each(self, test):
@@ -364,28 +383,29 @@ class Draw(unittest.TestCase):
     def test_random_lists_match_reference(self):
         self.each(lambda s, got: self.assertEqual(got("random"), []))
 
+    def check_screen(self, shape, core):
+        r = self.got[shape, core]
+        print(shape, core, r, file=sys.stderr)
+        self.assertEqual((r.get("error"), r.get("first_wrong")), (None, []))
+        self.assertIn(r["bus"], (None, (0, 0)))
+        self.assertEqual(r["views"], VIEWS - 1)
+        return r
+
     def test_screen_in_three_emulators(self):
         def test(s, got):
-            for core in CORES:
-                r = got(core)
-                print(s, core, r, file=sys.stderr)
-                self.assertEqual((r.get("error"), r.get("first_wrong"), r.get("bus")), (None, [], (0, 0)))
-                self.assertEqual(r["views"], VIEWS - 1)
-                self.assertGreaterEqual(min(r["gaps"]), 3)      # 20 pictures a second at most
-                if r["tool"]:
-                    self.assertEqual(r["tool"], list(range(132, 140)))       # it sways
+            for core in CORES:                  # 20 pictures a second, no more and no less
+                self.assertEqual(self.check_screen(s, core)["gaps"], {3: VIEWS - 1})
         self.each(test)
 
     def test_changing_shape_on_the_way(self):
         for core in CORES:
             with self.subTest(core=core):
-                r = self.got["both", core]
-                print("both", core, r, file=sys.stderr)
-                self.assertEqual((r.get("error"), r.get("first_wrong"), r.get("bus")), (None, [], (0, 0)))
-                self.assertEqual(r["views"], VIEWS - 1)
-                self.assertGreater(r["changes"], 30)
+                r = self.check_screen("both", core)
+                self.assertEqual(r["changes"], r["presses"])
+                self.assertGreater(r["changes"], 60)
+                self.assertGreater(r["during"], 20)             # pressed again during a change
                 self.assertLessEqual(r["slowest"], 15)          # a quarter of a second
-                self.assertIn(r["presses"] - r["changes"], (0, 1))       # the last may be on its way
+                self.assertLessEqual(set(r["gaps"]), {3, 5})    # changing to wide costs two fields
 
     def test_wall_cost(self):
         def test(s, got):

@@ -173,24 +173,31 @@ def labels(path):
 
 
 class Presses:
-    """Press Select at random moments: call before every field. Holds last 1 to 7
-    fields and presses are at least `least` fields apart, so that a program which
-    looks between pictures can tell them all apart."""
+    """Press Select at random moments, `least` to `most` fields apart, among random
+    other buttons, which must make no difference. Call field() before every field.
 
-    def __init__(self, machine, seed, least=12, most=40):
+    A program that looks for presses once per picture cannot tell two of them apart
+    if both fall between two looks, so `least` must be longer than a picture takes."""
+
+    OTHERS = sorted(set(BUTTONS) - {"Select"})
+
+    def __init__(self, machine, seed, least, most):
         self.m, self.rng, self.least, self.most = machine, random.Random(seed), least, most
-        self.count, self.next, self.release = 0, self.rng.randint(least, most), 0
+        self.count, self.next, self.held, self.others = 0, self.rng.randint(least, most), 0, []
 
-    def field(self):
+    def field(self, last=False):
+        """Returns whether Select went down. With `last`, no new press begins."""
+        if self.rng.random() < 0.2:
+            self.others = self.rng.sample(self.OTHERS, self.rng.randint(0, 4))
         self.next -= 1
-        self.release -= 1
-        if self.next == 0:
-            self.m.pad("Select")
+        press = self.next <= 0 and not last
+        if press:
             self.count += 1
-            self.release = self.rng.randint(1, 7)
+            self.held = self.rng.randint(1, min(7, self.least - 1))
             self.next = self.rng.randint(self.least, self.most)
-        elif self.release == 0:
-            self.m.pad()
+        self.m.pad(*self.others, *["Select"][:self.held])
+        self.held = max(0, self.held - 1)
+        return press
 
 
 def parallel(jobs, timeout=300):
