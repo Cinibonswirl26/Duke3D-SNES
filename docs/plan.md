@@ -43,7 +43,7 @@ The player switches between them at any time with Select.
 | Resource | Limit | Notes |
 |---|---|---|
 | ROM the GSU can read | 2,048 KB | With everything in here: 448 textures, 320 enemies, 336 levels (6 x 56), 288 effects/speech, 144 weapons, 160 engine, 352 other incl. 64 reserve |
-| ROM only the CPU can read | 4,096 KB | Sound, speech, music, weapons, menus. Moving effects, speech and weapons here frees 432 KB above |
+| ROM only the CPU can read | 2,048 KB | Sound, speech, music, weapons, menus. Stored twice in the 6 MB file, because emulators show different parts. The new split is in `docs/m3-plan.md` |
 | Game Pak RAM | 64 KB, battery | 112x128 leaves 1,344 bytes spare with a 64-entry piece list |
 | Resident CPU code | 48 KB | Tightest limit; checked in CI |
 | CPU per tick | about 77,700 cycles | Start with 16 awake actors |
@@ -129,6 +129,7 @@ Speed limits below charge 5 extra cycles per GSU RAM byte read, because emulator
 - M1 is checked in all three emulators, not just one.
 - Both window shapes stay, and the player switches in game. Each later speed limit applies to both.
 - The ROM limit is the largest size sold during the console's life, 6 MB, instead of 2 MB. The GSU
-  can still read only 2 MB. With sound and weapons moved out there is room for about 880 KB of
-  textures; all textures of the episode, capped at 64x64, need 780 KB. The M3 plan sets the new split.
-- Few emulators show the ROM beyond 2 MB, and not at the same place: see `docs/results.md`.
+  can still read only 2 MB. The game must run in Snes9x and bsnes. Both show 2 MB more to the CPU,
+  but different parts of the file, so that part is stored twice: 4 MB of different data.
+- M3 has its own plan, `docs/m3-plan.md`. It adds missing drawing features first, and drops map
+  simplification (now a fallback) and precomputed visibility.

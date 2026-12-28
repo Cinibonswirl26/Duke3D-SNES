@@ -34,8 +34,10 @@ measured again and are still 0.
 ## M2: walls, floors and enemies
 
 Pass conditions: at most 11.5 GSU clocks a wall pixel and 400 a wall column, and an enemy at
-least 8 rows tall at 8 body-heights. **Met by both shapes; the wide one has no margin on
-columns.** `tests/emu/test_draw.py` checks all of it, charging 5 clocks for every Game Pak
+least 8 rows tall at 8 body-heights. **The tall shape meets all of them. The wide one misses the
+column limit, with 409 clocks.** An earlier version of this page said 399 and 390: the test counted
+one row too many for far walls. `tests/emu/test_draw.py` now allows the wide shape 410, so that it
+cannot get worse unnoticed, and checks all of it, charging 5 clocks for every Game Pak
 RAM byte read, which emulators leave out.
 
 | | Tall, 112x128 | Wide, 128x88 |
@@ -44,9 +46,9 @@ RAM byte read, which emulators leave out.
 | Random piece lists that differ | 0 of 150 | 0 of 150 |
 | Wrong fields on screen along the path, in each of three emulators | 0 | 0 |
 | Clocks per wall pixel (limit 11.5) | 10.0 | 11.0 |
-| Clocks per wall column, average over the path (limit 400) | 390 | 399 |
-| ... texture does not repeat, near / far wall | 355 / 340 | 366 / 350 |
-| ... repeats once, near / far | 388 / 373 | 400 / 384 |
+| Clocks per wall column, average over the path (limit 400) | 398 | **409** |
+| ... texture does not repeat, near / far wall | 355 / 350 | 366 / 361 |
+| ... repeats once, near / far | 388 / 383 | 400 / 395 |
 | ... each further repeat | +66 | +67 |
 | Enemy at 8 body-heights, rows x columns of the picture | 16 x 8 | 9 x 8 |
 | Fields to draw a view: median, 95%, most | 1.07, 1.41, 1.80 | 1.11, 1.48, 1.86 |
@@ -94,15 +96,26 @@ to 6 MB that **only the CPU can read**. No game used that area.
 So a 6 MB cartridge is 2 MB for everything the GSU reads (its code, wall textures, enemies, the
 parts of a level it works on) plus 4 MB for the CPU: sound, music, speech, weapon sprites, menus.
 
-What emulators make of the area beyond 2 MB, tested with marked ROMs:
+What emulators make of the area beyond 2 MB, tested with marked ROMs. "Extra" is where the CPU
+finds data beyond the shared 2 MB:
 
 | Emulator core | 4 MB file | 6 MB file |
 |---|---|---|
-| Mednafen Supafaust | all of it, at `$80-$DF` | all of it, at `$80-$FF` |
-| Snes9x (current) | all of it, at `$C0-$FF` | the first 4 MB |
-| Snes9x 2005, Mesen-S | first 2 MB only | first 2 MB only |
-| Snes9x 2010 | first 2 MB only | does not load |
-| bsnes-jg, bsnes-mercury | first 2 MB only | 0-2 and 4-6 MB, and banks `$40-$5F` move |
+| Mednafen Supafaust | extra at `$C0-$DF` | 2-4 MB at `$C0-$DF`, 4-6 MB at `$E0-$FF` |
+| Snes9x 1.63 and the code of December 2026 | extra at `$E0-$FF` | 2-4 MB at `$E0-$FF`; 4-6 MB nowhere |
+| Snes9x 1.62.3 | not tested | 2-4 MB at `$80-$BF`, 4-6 MB at `$C0-$DF` |
+| bsnes 115, bsnes HD, bsnes-jg, bsnes-mercury | none | 4-6 MB at `$C0-$DF`; 2-4 MB nowhere |
+| Snes9x 2005, Mesen-S | none | none |
+| Snes9x 2010 | none | does not load |
+| Snes9x 1.61 | not tested | starts without the GSU |
+
+**A 6 MB file that stores the same extra 2 MB at 2-4 MB and again at 4-6 MB therefore works in
+Snes9x from 1.62.3, in every bsnes tested and in Supafaust.** One test program read every byte of
+both parts, by CPU and by DMA, and the shared part also by the GSU, with no error. A second,
+separately written one checked marks in every 32 KB block and found the same places. All of the
+emulators show the shared 2 MB at `$00-$3F`. Banks `$40-$5F` move in bsnes with a 6 MB file.
+
+An earlier version of this table said that bsnes can use only 2 MB. That holds for a 4 MB file.
 
 No emulator behaves exactly as the manual describes, and nobody appears to have measured a real
 chip.
@@ -121,5 +134,6 @@ Counts from one owner's own v1.4 GRP (44,348,015 bytes). Numbers only; no conten
 | E1L6 | 341 | 1,924 | 727 |
 
 The planning guess was 400 sectors, 2,400 walls and 550 sprites, so the converter (M3)
-must simplify more than planned. The episode uses 239 different wall and floor textures;
-capped at 64x64 they hold 798,732 texels, against a planned texture budget of 458,752.
+has more to handle than planned. All eight `E1` maps together use 239 different wall and floor
+textures. These six levels use 188 on walls, or 224 with animation frames: 896 KB in the engine's
+format. Forecasts of speed and memory are in `docs/m3-plan.md`.
