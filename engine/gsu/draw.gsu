@@ -1,0 +1,769 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Draw a list of pieces: walls, floors and ceilings, column by column.
+;
+; Each screen column has a 16-byte record at COLS + x*16. Rows are stored plus 1.
+;   -2  ceiling rows  (from, to)
+;   +0  s             +2  u*s/32
+;   +4  upper wall    (from, to)      "to" is also the top of the open window
+;   +6  lower wall    (from, to)      "from" is also the bottom of the open window
+;   +8  floor rows    (from, to)
+; After a piece's last column, from > to marks the end.
+;
+; Every loop must fit the 512-byte code cache together, or each piece would load
+; it again. Set-up code for a piece runs straight from ROM.
+.p816
+.include "view.inc"
+.include "draw.inc"
+.export draw_view, next_piece
+.import recip, draw_sprites, sprite_mark
+
+.segment "GSU"
+
+; Limit r0 to r7..r8
+.macro clamp
+  .local lo, hi
+  cmp r7
+  bge lo
+  nop
+  move r0,r7
+lo:
+  cmp r8
+  blt hi
+  nop
+  move r0,r8
+hi:
+.endmacro
+
+; r1 = address of row r7 in the column whose row -1 is at r3
+.macro row_address
+.ifdef WIDE
+  from r7
+  swap
+  lsr
+  to r1
+  add r3
+.else
+  from r3
+  to r1
+  add r7
+.endif
+.endmacro
+
+; Copy r12 texels down a column. r14 = address of the first, r7:r8 = the same
+; as page and 8.8 position, r9 = step, r6 = shade, r1 = screen address, r13 = head
+.macro texel_loop head
+  with r8
+  add r9
+.ifdef WIDE                     ; 11 cycles a pixel
+  getb
+head:
+  to r14
+  merge
+  sub r6
+  stb (r1)
+  with r8
+  add r9
+  with r1
+  add r2
+  loop
+  getb
+.else                           ; 10 cycles a pixel
+head:
+  getb
+  to r14
+  merge
+  sub r6
+  stb (r1)
+  with r8
+  add r9
+  loop
+  inc r1
+.endif
+.endmacro
+
+; Start the first byte of the reciprocal, r9 = its low byte, r8 = v at the eye (8.8)
+; and r7 = rows below the horizon
+.macro eye_row
+.ifdef WIDE
+  lms r0,(V_VH)
+  to r9
+  getb
+  inc r14
+  to r8
+  lsr
+  with r8
+  lsr
+  lob
+.else
+  from r2
+  to r8
+  lsr
+  with r8
+  lsr
+  to r9
+  getb
+  inc r14
+  from r2
+  lob
+.endif
+  with r7
+  sub r0
+.endmacro
+
+.align 16
+draw_view:
+  ibt r0,#0
+  ramb
+  cache
+  iwt r1,#COLS+5                ; open every column from the first row to the last,
+  ibt r2,#1                     ; and one more: the end mark of a piece that reaches
+  iwt r3,#VIEW_H+1              ; the right edge goes there and needs an open window
+  iwt r12,#VIEW_W+1
+  iwt r13,#@open
+@open:
+  from r2
+  stb (r1)
+  inc r1
+  from r3
+  stb (r1)
+  with r1
+  add #15
+  loop
+  nop
+  lms r1,(V_HOR)
+  iwt r0,#128
+  sub r1
+  sms (V_GOFF),r0
+  iwt r0,#SPR_STACK
+  sms (V_SP),r0
+  iwt r0,#SPR_WINDOWS
+  sms (V_SW),r0
+  iwt r10,#LIST
+  iwt r15,#hot
+  nop
+
+.align 16
+; ===== Loops, kept in the code cache for the whole list =======================
+hot:
+  cache
+  iwt r15,#next_piece
+  nop
+
+edge_shut:
+  iwt r15,#edge_closed
+  nop
+edge_column:
+  to r7
+  ldb (r1)                      ; window top
+  inc r1
+  to r8
+  ldb (r1)                      ; window bottom
+  with r1
+  sub #8
+  from r7
+  cmp r8
+  bcs edge_shut
+  from r7                       ; (for the next instruction on both paths)
+  stb (r1)
+  inc r1
+  from r4
+  fmult
+  from r14
+  sub r0
+  clamp
+  stb (r1)
+  inc r1
+  from r6
+  stw (r1)
+  with r1
+  add #4
+  stb (r1)
+  inc r1
+  move r7,r0
+  from r5
+  fmult
+  from r14
+  sub r0
+  clamp
+  stb (r1)
+  inc r1
+  from r5
+  cmp r3
+  beq edge_solid                ; solid: the other two edges are the same row
+  nop
+  move r7,r0
+  from r2
+  fmult
+  from r14
+  sub r0
+  clamp
+  stb (r1)
+  inc r1
+  move r7,r0
+  from r3
+  fmult
+  from r14
+  sub r0
+  clamp
+  bra edge_tail
+  nop
+edge_solid:
+  stb (r1)
+  inc r1
+edge_tail:
+  stb (r1)
+  inc r1
+  stb (r1)
+  inc r1
+  from r8
+  stb (r1)
+  with r1
+  add #11
+edge_step:
+  with r9
+  add r11
+  with r6
+  adc r10
+  loop
+  inc r1
+  iwt r15,#edge_done
+  nop
+
+u_column:
+  from r7
+  stw (r1)
+  with r6
+  add r8
+  with r7
+  adc r9
+  with r1
+  add r2
+  loop
+  nop
+  iwt r15,#u_done
+  nop
+
+span_column:
+  ldw (r5)
+  with r5
+  add r2
+  to r7
+  lob
+  hib
+  to r12
+  sub r7
+  bmi span_done
+  nop
+  beq span_next
+  nop
+  row_address
+  from r8
+  to r14
+  add r7
+.ifdef WIDE
+  getb
+span_pixel:
+  inc r14
+  sub r6
+  stb (r1)
+  with r1
+  add r9
+  loop
+  getb
+.else
+span_pixel:
+  getb
+  inc r14
+  sub r6
+  stb (r1)
+  loop
+  inc r1
+.endif
+span_next:
+.ifdef WIDE
+  inc r3
+.else
+  with r3
+  add r9
+.endif
+  with r8
+  xor r4
+  bra span_column
+  nop
+span_done:
+  jmp r11
+  nop
+
+wall_done:
+  iwt r15,#wall_exit
+  nop
+wall_next:
+  with r5
+  add #15
+  inc r5
+.ifdef WIDE
+  inc r3
+.else
+  iwt r0,#STEP_X
+  with r3
+  add r0
+.endif
+wall_column:
+  ldw (r5)
+  to r7
+  lob
+  hib
+  to r12
+  sub r7
+  bmi wall_done
+  nop
+  beq wall_next
+  from r5
+  bic #6
+  to r13
+  ldw (r0)                      ; r13 = s
+  inc r0
+  inc r0
+  to r6
+  ldw (r0)                      ; r6 = u*s/32
+  row_address
+  ibt r0,#TABLE_BANK
+  romb
+  iwt r14,#recip
+  from r13
+  hib
+  sub #15
+  bcc wall_far
+  from r13
+  lsr                           ; near: R = 2^25/s
+  lsr
+  bic #1
+  with r14
+  add r0
+  eye_row
+  with r9
+  getbh
+  from r9
+  fmult                         ; u * 16
+  to r4
+  add r11
+  from r9
+  lsr
+  lsr
+  lsr
+  lsr
+  bra wall_scaled
+  lsr
+wall_far:                       ; far: R = 2^22/s
+  add r13
+  with r14
+  add r0
+  eye_row
+  with r9
+  getbh
+  from r9
+  fmult                         ; u * 2
+  add r0
+  add r0
+  add r0
+  to r4
+  add r11
+  from r9
+  lsr
+  lsr
+wall_scaled:
+  to r9
+  add #1                        ; r9 = texels per row, 8.8, never too small
+  from r4
+  add r4
+  add r0
+  iwt r6,#$0FC0
+  and r6                        ; r0 = texture column * 64
+  from r7
+  to r6
+  add r7
+  inc r6                        ; r6 = twice the row centre
+  to r7
+  or r10                        ; high byte = ROM page
+  lob
+  to r14
+  swap                          ; column offset within the page
+  from r9
+  lmult
+  with r4
+  lsr
+  with r8
+  add r4
+  from r8
+  add r8
+  add r0
+  to r8
+  lsr
+  with r8
+  lsr                           ; r8 = v at the first row, 0-63
+  not
+  lsr
+  to r6
+  lsr                           ; texels left before the texture repeats
+  with r8
+  add r14
+  from r13
+  fmult
+  lsr
+  lsr
+  lsr
+  to r4
+  lsr
+  inc r4                        ; r4 = rows until then
+  from r11
+  hib
+  lsr
+  to r6
+  lsr                           ; sector light
+  from r9
+  hib
+  lsr
+.ifdef WIDE
+  lsr
+.endif
+  with r6
+  add r0                        ; plus distance
+  ibt r0,#8
+  cmp r6
+  bge @lit
+  from r10                      ; (for the next instruction)
+  move r6,r0
+  from r10
+@lit:
+  romb
+wall_split:                     ; r12 = rows left, r4 = rows until the texture repeats
+  from r4
+  cmp r12
+  bge wall_once
+  to r14
+  merge
+  from r12
+  sub r4                        ; rows after the repeat
+  move r12,r4
+  to r4
+  add r0
+  swap
+  lsr
+  lsr
+  cmp r13                       ; carry: at least s/64 rows, so it may repeat again
+  with r4
+  ror                           ; r4 = rows after the repeat, top bit = that carry
+  iwt r13,#wall_pixel2
+  texel_loop wall_pixel2
+  moves r12,r4
+  bmi wall_many
+  with r8                       ; (for the next instruction on both paths)
+  sub r9
+  iwt r0,#$4000                 ; step back by one repeat
+  with r8
+  sub r0
+  bra wall_once
+  to r14
+wall_many:
+  sub r9
+  iwt r0,#$4000
+  with r8
+  sub r0
+  with r12
+  add r12                       ; drop the top bit
+  with r12
+  lsr
+  from r5
+  bic #6
+  to r13
+  ldw (r0)                      ; s again
+  from r13
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  to r4
+  lsr
+  bra wall_split
+  inc r4                        ; rows per repeat
+wall_once:
+  merge
+  iwt r13,#wall_pixel
+  texel_loop wall_pixel
+  iwt r15,#wall_next
+  nop
+hot_end:
+.assert hot_end - hot <= 512, error, "the drawing loops must fit the code cache"
+
+; ===== Set-up, run once per piece from ROM ====================================
+next_piece:
+  ldw (r10)
+  inc r10
+  inc r10
+  sub #0
+  bne @more
+  nop
+  iwt r15,#draw_sprites
+  nop
+@more:
+  bpl @wall
+  nop
+  iwt r15,#sprite_mark
+  nop
+@wall:
+  to r3
+  ldw (r10)                     ; x0 | n << 8
+  inc r10
+  inc r10
+  from r3
+  to r12
+  hib
+  sms (V_N),r12
+  from r3
+  lob
+  add r0
+  add r0
+  add r0
+  add r0                        ; x0 * 16
+  iwt r1,#COLS
+  with r1
+  add r0
+  sms (V_CP),r1
+.ifdef WIDE
+  from r3
+  lob                           ; x0
+.else
+  add r0
+  add r0
+  add r0                        ; x0 * 128
+.endif
+  lm r3,(P_FB)
+  add r3
+.ifdef WIDE
+  iwt r3,#STEP_Y
+  sub r3
+.else
+  dec r0
+.endif
+  sms (V_DST),r0
+
+; --- rows of each column covered by each part ---------------------------------
+  to r9
+  ldw (r10)                     ; s low
+  inc r10
+  inc r10
+  to r6
+  ldw (r10)                     ; s high
+  inc r10
+  inc r10
+  to r11
+  ldw (r10)                     ; step low
+  inc r10
+  inc r10
+  to r4
+  ldw (r10)                     ; ceiling
+  inc r10
+  inc r10
+  to r5
+  ldw (r10)                     ; opening top
+  inc r10
+  inc r10
+  to r2
+  ldw (r10)                     ; opening bottom
+  inc r10
+  inc r10
+  to r3
+  ldw (r10)                     ; floor
+  inc r10
+  inc r10
+  ldw (r10)                     ; step high
+  inc r10
+  inc r10
+  sms (V_LP),r10
+  move r10,r0
+  lms r14,(V_HOR)
+  with r1
+  add #5
+  iwt r13,#edge_column
+  iwt r15,#edge_column
+  nop
+edge_done:
+  iwt r0,#$00FF                 ; mark the end of all four row lists
+  with r1
+  sub #7
+  stw (r1)
+  with r1
+  add #6
+  stb (r1)
+  with r1
+  add #4
+  stw (r1)
+  dec r1
+  from r12
+  stb (r1)
+
+; --- the parts, in list order -------------------------------------------------
+  lms r10,(V_LP)
+  ldw (r10)
+  inc r10
+  inc r10
+  sub #0
+  beq @no_ceiling
+  nop
+  lms r5,(V_CP)
+  dec r5
+  dec r5
+  link #4
+  iwt r15,#span
+  nop
+@no_ceiling:
+  ldw (r10)
+  inc r10
+  inc r10
+  sub #0
+  beq @no_floor
+  nop
+  lms r5,(V_CP)
+  with r5
+  add #8
+  link #4
+  iwt r15,#span
+  nop
+@no_floor:
+  ldw (r10)
+  inc r10
+  inc r10
+  sub #0
+  beq to_next
+  nop
+  to r6
+  ldw (r10)                     ; u*s/32 along the piece
+  inc r10
+  inc r10
+  to r7
+  ldw (r10)
+  inc r10
+  inc r10
+  to r8
+  ldw (r10)
+  inc r10
+  inc r10
+  to r9
+  ldw (r10)
+  inc r10
+  inc r10
+  lms r1,(V_CP)
+  inc r1
+  inc r1
+  lms r12,(V_N)
+  ibt r2,#16
+  iwt r13,#u_column
+  iwt r15,#u_column
+  nop
+u_done:
+  ldw (r10)
+  inc r10
+  inc r10
+  sub #0
+  beq @no_upper
+  nop
+  lms r5,(V_CP)
+  with r5
+  add #4
+  link #4
+  iwt r15,#wall
+  nop
+@no_upper:
+  ldw (r10)
+  inc r10
+  inc r10
+  sub #0
+  beq to_next
+  nop
+  lms r5,(V_CP)
+  with r5
+  add #6
+  link #4
+  iwt r15,#wall
+  nop
+to_next:
+  iwt r15,#next_piece
+  nop
+
+; --- floor or ceiling: r0 = colour | page << 8, r5 = first row list entry ------
+span:
+  move r6,r0
+  hib
+  swap
+  lms r1,(V_GOFF)
+  to r8
+  add r1
+  ibt r0,#TABLE_BANK
+  romb
+  lms r3,(V_DST)
+  ibt r2,#16
+  iwt r4,#$0100
+.ifdef WIDE
+  iwt r9,#STEP_Y
+.else
+  iwt r9,#STEP_X
+.endif
+  iwt r13,#span_pixel
+  iwt r15,#span_column
+  nop
+
+; --- textured wall: r0 = slot | bank, r5 = first row list entry ---------------
+wall:
+  sms (V_RET),r11
+  to r11
+  ldw (r10)                     ; light << 10 | u offset * 16
+  inc r10
+  inc r10
+.ifdef WIDE
+  to r1
+  ldw (r10)                     ; v at the eye | horizon
+  sms (V_VH),r1
+  iwt r2,#STEP_Y
+.else
+  to r2
+  ldw (r10)
+.endif
+  inc r10
+  inc r10
+  sms (V_LP),r10
+  move r10,r0
+  lms r3,(V_DST)
+  iwt r15,#wall_column
+  nop
+wall_exit:
+  lms r11,(V_RET)
+  lms r10,(V_LP)
+  jmp r11
+  nop
+
+; --- a column whose window is already shut: r7 = top = bottom -----------------
+edge_closed:                    ; make every part empty
+  from r7
+  stb (r1)
+  inc r1
+  from r7
+  stb (r1)
+  with r1
+  add #5
+  from r7
+  stb (r1)
+  with r1
+  add #3
+  from r7
+  stb (r1)
+  inc r1
+  from r7
+  stb (r1)
+  inc r1
+  from r7
+  stb (r1)
+  with r1
+  add #11
+  iwt r15,#edge_step
+  nop

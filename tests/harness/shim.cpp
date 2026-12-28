@@ -12,7 +12,7 @@
 extern "C" {
 extern unsigned slip_ram_read_cost, slip_strict_bus, slip_bus_last;
 extern unsigned long long slip_gsu_clocks, slip_ram_reads, slip_bus_rom, slip_bus_ram,
-    slip_go_count, slip_stop_count;
+    slip_go_count, slip_go_clocks[4096];
 }
 
 static std::vector<uint8_t> rom;

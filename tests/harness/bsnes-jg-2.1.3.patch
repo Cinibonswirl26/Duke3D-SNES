@@ -1,8 +1,8 @@
 diff --git a/src/coprocessor/superfx.cpp b/src/coprocessor/superfx.cpp
-index 309f75a..a6ae2e4 100644
+index 309f75a..6f2adcf 100644
 --- a/src/coprocessor/superfx.cpp
 +++ b/src/coprocessor/superfx.cpp
-@@ -25,6 +25,18 @@
+@@ -25,6 +25,19 @@
  
  #include "superfx.hpp"
  
@@ -15,13 +15,14 @@ index 309f75a..a6ae2e4 100644
 +  unsigned long long slip_bus_rom = 0;       // CPU ROM reads while GSU owns ROM (non-vector)
 +  unsigned long long slip_bus_ram = 0;       // CPU RAM accesses while GSU owns RAM
 +  unsigned slip_bus_last = 0;                // address of the last violation
-+  unsigned long long slip_go_count = 0, slip_stop_count = 0;
++  unsigned long long slip_go_count = 0;      // GSU jobs started
++  unsigned long long slip_go_clocks[4096];   // slip_gsu_clocks when each of them started
 +}
 +
  namespace SuperFamicom {
  
  static const uint8_t vector[16] = {
-@@ -48,6 +60,7 @@ unsigned SuperFX::CPUROM::size() const {
+@@ -48,6 +61,7 @@ unsigned SuperFX::CPUROM::size() const {
  
  uint8_t SuperFX::CPUROM::read(unsigned addr, uint8_t data) {
    if(superfx.regs.sfr.flag.g && superfx.regs.scmr.ron) {
@@ -29,7 +30,7 @@ index 309f75a..a6ae2e4 100644
      return vector[addr & 15];
    }
    return superfx.rom.read(addr, data);
-@@ -66,15 +79,23 @@ unsigned SuperFX::CPURAM::size() const {
+@@ -66,11 +80,18 @@ unsigned SuperFX::CPURAM::size() const {
  }
  
  uint8_t SuperFX::CPURAM::read(unsigned addr, uint8_t data) {
@@ -49,17 +50,12 @@ index 309f75a..a6ae2e4 100644
    superfx.ram.write(addr, data);
  }
  
- void SuperFX::stop() {
-+  slip_stop_count++;
-   cpu.irq(1);
- }
- 
 @@ -351,7 +372,7 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
      }
      if(n == 14) updateROMBuffer();
  
 -    if(addr == 0x301f) regs.sfr.flag.g = 1;
-+    if(addr == 0x301f) { regs.sfr.flag.g = 1; slip_go_count++; }
++    if(addr == 0x301f) { regs.sfr.flag.g = 1; slip_go_clocks[slip_go_count++ & 4095] = slip_gsu_clocks; }
      return;
    }
  

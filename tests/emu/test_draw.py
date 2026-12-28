@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""M2: walls, floors and sprites drawn by the GSU against the reference renderer.
+
+  * every view on the camera path, and random piece lists, byte for byte
+  * the same path as a player would see it, on screen, in three emulators
+  * what a wall pixel and a wall column cost, charging for RAM reads
+  * how large an enemy is at a distance
+"""
+import collections
+import pathlib
+import random
+import sys
+import unittest
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tests/harness"), str(ROOT / "tools"), str(ROOT / "content/original/gen")]
+import build  # noqa: E402
+import draw_spec  # noqa: E402
+import emu  # noqa: E402
+import portal  # noqa: E402
+import scuttler  # noqa: E402
+import tables  # noqa: E402
+
+SHAPES = ("tall", "wide")
+FIELD = 356746                  # GSU clocks in one NTSC field
+VIEWS = int((ROOT / "build/tall/scene.inc").read_text().split("=")[1])
+RANDOM_VIEWS = 150              # for each shape
+
+
+def labels(path):
+    return {n.lstrip("."): int(a, 16) for _, a, n in map(str.split, path.read_text().splitlines())}
+
+
+class Rom:
+    """A scene ROM, whose view banks can be replaced."""
+
+    def __init__(self, shape, views=None):
+        self.data = np.fromfile(ROOT / f"build/scene_{shape}.sfc", np.uint8)
+        self.path = ROOT / f"build/scene_{shape}.sfc"
+        if views:
+            packed = np.frombuffer(build.pack_views(views), np.uint8)
+            at = (build.VIEWS - 0x40) * 0x10000
+            self.data[at:at + len(packed)] = packed
+
+    def save(self, name):
+        self.path = ROOT / f"build/tmp/{name}.sfc"
+        self.path.parent.mkdir(exist_ok=True)
+        self.data.tofile(self.path)
+        return self
+
+    def bank(self, n):
+        at = (n - 0x40) * 0x10000
+        return self.data[at:at + 0x10000]
+
+    def view(self, i):
+        """(horizon row, piece list) as stored in the ROM."""
+        at = self.bank(build.VIEWS)[i * 4:i * 4 + 3]
+        words = self.bank(int(at[2]))[int(at[0]) | int(at[1]) << 8:]
+        n, horizon = words[:4].view("<u2")
+        return int(horizon) - 1, [int(w) for w in words[4:4 + 2 * int(n)].view("<u2")]
+
+
+def reference(shape, first, count, rom=None):
+    """What the reference renderer makes of some views, and how much work they are."""
+    rom, out = rom or Rom(shape), []
+    spec = draw_spec.Picture(tables.View(shape), rom.bank)
+    for i in range(first, first + count):
+        horizon, words = rom.view(i)
+        out.append(dict(want=spec.draw(horizon, words).copy(), words=len(words), kinds=dict(spec.kinds),
+                        gaps=int((spec.painted[1:] != 1).sum()), **spec.count))
+    return out
+
+
+PATH = {}                       # shape -> reference for the camera path; set before forking
+
+
+def draw(shape, rom, first, count, want, cost=5):
+    """Draw views on the GSU, each job in a field of its own, and add the pictures
+    and the measured costs to the reference results in `want`."""
+    view = tables.View(shape)
+    lab = labels(ROOT / f"build/scene_{shape}.lbl")
+    m = emu.Bsnes(rom.path, ram_read_cost=cost)
+    get = lambda n: int(m.wram[lab[n]]) | int(m.wram[lab[n] + 1]) << 8        # noqa: E731
+    while m.counter("go_count") == 0:
+        m.wram[lab["measure"]] = 1
+        m.wram[lab["view_no"]], m.wram[lab["view_no"] + 1] = first & 255, first >> 8
+        m.run()
+    out = []
+    for _ in range(count * 20):
+        m.run()
+        if get("shown") == len(out) or m.counter("go_count") < 2:
+            continue
+        fb = get("front_fb")
+        got = m.cart[fb:fb + view.w * view.h].copy()
+        got = got.reshape(view.h, view.w) if view.wide else got.reshape(view.w, view.h).T
+        out.append(dict(want[len(out)], got=got))
+        if len(out) == count:
+            break
+    else:
+        raise RuntimeError(f"only {len(out)} of {count} views appeared")
+    m.run(3)                                    # the next job starts, which closes our last one
+    costs = m.job_costs()
+    for i, o in enumerate(out):
+        o["unpack"], o["draw"] = costs[2 * i:2 * i + 2]
+    return out, (m.counter("bus_rom"), m.counter("bus_ram"))
+
+
+def compare(shape, first, count):
+    """The camera path. Returns wrong views, bus violations and the work done."""
+    out, bus = draw(shape, Rom(shape), first, count, PATH[shape][first:first + count])
+    wrong = [(first + i, int((o["got"] != o["want"]).sum()), o["gaps"]) for i, o in enumerate(out)
+             if o["gaps"] or not np.array_equal(o["got"], o["want"])]
+    return wrong, bus, [{k: v for k, v in o.items() if k not in ("got", "want")} for o in out]
+
+
+def draw_list(shape, views, name):
+    """Draw hand-made views."""
+    rom = Rom(shape, views).save(f"{name}_{shape}")
+    return draw(shape, rom, 0, len(views), reference(shape, 0, len(views), rom))[0]
+
+
+# --- random lists -------------------------------------------------------------
+def random_list(view, rng):
+    """Any legal list: windows that narrow in random steps, and sprites between them."""
+    horizon, out = rng.randint(10, view.h - 10), []
+    word = lambda bank0, slots: build.word(bank0, rng.randrange(slots))        # noqa: E731
+    for layer in range(rng.randint(1, 4)):
+        x = 0
+        while x < view.w:
+            n = rng.choice([1, 2, rng.randint(1, view.w), rng.randint(1, 24)])
+            n = min(n, view.w - x)
+            s0, s1 = (int(2 ** rng.uniform(7.1, 14.99)) << 16 for _ in "ab")
+            ds = (s1 - s0) // max(1, n) & 0xFFFFFFFF
+            heights = sorted((rng.choice([rng.randint(-6000, 6000), rng.randint(-600, 600)])
+                              for _ in range(4)), reverse=True)
+            if rng.random() < 0.4:
+                heights[1] = heights[2] = heights[3]            # solid
+            if rng.random() < 0.1:
+                heights[0] = heights[1] = 32767                 # no ceiling
+            planes = [rng.choice([0, (rng.randrange(8) - 16 * rng.randrange(7)) & 255 |
+                                  tables.page(rng.randrange(tables.WATER + tables.WATER_PHASES), x & 1) << 8])
+                      for _ in "ab"]
+            w = [1, x | n << 8, s0 & 65535, s0 >> 16, ds & 65535, *(h & 65535 for h in heights),
+                 ds >> 16, *planes]
+            if rng.random() < 0.85:
+                w += [1, *(rng.randrange(65536) for _ in range(4))]
+                for _ in "ab":
+                    w += [0] if rng.random() < 0.3 else [
+                        word(build.TEXTURES, 12), rng.randrange(8) << 10 | rng.randrange(1024),
+                        rng.randrange(256) << 8 | horizon + 1]
+            else:
+                w += [0]
+            out += w
+            x += n
+        for _ in range(rng.randint(0, 3)):
+            x = rng.randrange(view.w)
+            top = rng.randint(-2000, 4000)
+            out += [0x8000, x | rng.randint(1, view.w - x) << 8, top & 65535,
+                    top - rng.randint(0, 3000) & 65535, int(2 ** rng.uniform(7.1, 14.99)),
+                    rng.randint(1, 3000), rng.randrange(16384), rng.randint(1, 3000),
+                    word(build.CREATURES, 6), rng.randint(1, 8)]
+    return horizon + 1, out + [0]
+
+
+def compare_random(shape, seed):
+    rng = random.Random(seed)
+    views = [random_list(tables.View(shape), rng) for _ in range(RANDOM_VIEWS)]
+    out = draw_list(shape, views, "random")
+    return [(i, int((o["got"] != o["want"])[mask].sum())) for i, o in enumerate(out)
+            for mask in [o["want"] != 0] if (o["got"] != o["want"])[mask].any()]
+
+
+# --- cost of a wall -----------------------------------------------------------
+def wall(view, s, rows, v_eye, n=None):
+    """A flat solid wall `rows` high around the horizon, n columns wide."""
+    h = rows * 32768 // s
+    return view.h // 2 + 1, [1, (n or view.w) << 8, 0, s, 0, h, -h & 65535, -h & 65535, -h & 65535, 0, 0, 0,
+                             1, 0, 0, 0, 0, build.word(build.TEXTURES, 0), 0, v_eye << 8 | view.h // 2 + 1, 0, 0]
+
+
+def wall_costs(shape):
+    """Clocks per wall pixel, and per column by (near, texture repeats)."""
+    view = tables.View(shape)
+    kinds = [((True, 0), 0x4000, 16, 128), ((True, 1), 0x4000, 16, 0), ((False, 0), 0xA00, 16, 128),
+             ((False, 1), 0xA00, 16, 0), ((False, 2), 0x500, 24, 128)]
+    views = []
+    for _, s, rows, v in kinds:
+        views += [wall(view, s, rows, v), wall(view, s, rows + 8, v), wall(view, s, rows, v, view.w // 2)]
+    out = draw_list(shape, views, "cost")
+    pixel, column = [], {}
+    for i, (kind, _, rows, _) in enumerate(kinds):
+        full, taller, half = out[3 * i:3 * i + 3]
+        for o in (full, half):
+            if o["kinds"] != {kind: o["wall_columns"]}:
+                raise RuntimeError(f"{kind}: the test wall came out as {o['kinds']}")
+        pixel.append((taller["draw"] - full["draw"]) / (taller["wall_pixels"] - full["wall_pixels"]))
+        column[kind] = (full["draw"] - half["draw"]) / (view.w - view.w // 2) - rows * pixel[-1]
+    return max(pixel), column
+
+
+def average_column(column, work):
+    """Mean cost of a wall column over the camera path, from its mix of columns."""
+    mix = collections.Counter()
+    for w in work:
+        mix.update(w["kinds"])
+    more = column[False, 2] - column[False, 1]
+    return sum(n * (column[near, min(r, 1)] + max(0, r - 1) * more) for (near, r), n in mix.items()) / mix.total()
+
+
+# --- size of an enemy ---------------------------------------------------------
+def enemy_size(shape, body_heights):
+    """Rows and columns an enemy covers at a distance of so many of its own heights."""
+    scene = build.Scene(shape)
+    art = scene.banks[build.CREATURES][:4096].reshape(64, 64).T
+    body = int(np.ptp(np.nonzero(art.any(1))[0]) + 1) * scuttler.SIZE // 64
+    views = []
+    for present in (True, False):
+        room = portal.Sector([(-400, -100), (-400, 2000), (400, 2000), (400, -100)], 0, 256)
+        portal.link([room])
+        if present:
+            room.sprites.append(dict(x=0, y=body * body_heights, width=scuttler.SIZE, height=scuttler.SIZE,
+                                     texels=(64, 64), tex=build.word(build.CREATURES, 0)))
+        scene.walker.sectors = [room]
+        views.append((scene.view.h // 2 + 1, scene.walker.walk(0, 0, 44, np.pi / 2, scene.view.h // 2)))
+    out = draw_list(shape, views, "enemy")
+    y, x = np.nonzero(out[0]["got"] != out[1]["got"])
+    return dict(body=body, rows=int(np.ptp(y)) + 1, columns=int(np.ptp(x)) + 1)
+
+
+# --- on screen ----------------------------------------------------------------
+def screen(shape, core, cost, first, count):
+    """Play the path normally and compare the window in every field.
+
+    Uploads and bus loans now fall anywhere in a drawing job. The areas behind the
+    tool and the sight are left out; test_display checks sprites."""
+    rom, view = Rom(shape), tables.View(shape)
+    lab = labels(ROOT / f"build/scene_{shape}.lbl")
+    top, lines, left = (9, 176, 0) if view.wide else (33, 128, 16)
+    pal = rom.bank(0x41)[0x5800:0x5A00].view("<u2").astype(int)
+    seen = np.ones((lines, view.w * 2), bool)
+    seen[lines - 64:, 130 - left:204 - left] = False
+    seen[lines // 2 - 11:lines // 2 + 11, 118 - left:138 - left] = False
+
+    def window(i):
+        px = pal[PATH[shape][i % VIEWS]["want"]].repeat(2, 1).repeat(lines // view.h, 0)
+        return np.where(seen, px, 0)
+
+    m = emu.Bsnes(rom.path, ram_read_cost=cost) if core == "bsnes-jg" else emu.Libretro(rom.path, core)
+    if first:                                   # only possible where work RAM is visible
+        while m.counter("go_count") == 0:
+            m.wram[lab["view_no"]], m.wram[lab["view_no"] + 1] = first & 255, first >> 8
+            m.run()
+
+    def got():
+        f = m.frame()
+        at = (f.shape[0] - 224) // 2 + top - 1
+        f = emu.five_bit(f[at:at + lines, ::f.shape[1] // 256][:, left:left + view.w * 2])
+        return np.where(seen, f[..., 0] | f[..., 1] << 5 | f[..., 2] << 10, 0)
+
+    now, ahead, tool = window(first), window(first + 1), set()
+    for _ in range(80):
+        m.run()
+        if np.array_equal(got(), now):
+            break
+    else:
+        return dict(error="the first view never appeared")
+    done, wrong, since, gaps = 0, [], 0, collections.Counter()
+    while done < count:
+        m.run()
+        since += 1
+        if m.wram is not None:
+            tool.add(int(m.wram[lab["gun_x"]]))
+        pic = got()
+        if np.array_equal(pic, ahead):          # tested first: a still camera repeats a view
+            now, ahead, done = ahead, window(first + done + 2), done + 1
+            gaps[since] += 1
+            since = 0
+        elif not np.array_equal(pic, now):
+            wrong.append((first + done, int((pic != now).sum())))
+        if since > 12:
+            wrong.append((first + done, "the picture stopped changing"))
+            break
+    bus = (m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else (0, 0)
+    return dict(wrong=len(wrong), first_wrong=wrong[:3], views=done, gaps=dict(gaps), bus=bus,
+                tool=sorted(tool))
+
+
+class Draw(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        half = VIEWS // 2
+        refs = emu.parallel([(reference, s, f, n) for s in SHAPES
+                             for f, n in ((0, half), (half, VIEWS - half))], timeout=600)
+        PATH.update(zip(SHAPES, (refs[0] + refs[1], refs[2] + refs[3])))
+        jobs = {}
+        for s in SHAPES:
+            jobs[s, "path 1"] = (compare, s, 0, half)
+            jobs[s, "path 2"] = (compare, s, half, VIEWS - half)
+            jobs[s, "random"] = (compare_random, s, 1)
+            jobs[s, "cost"] = (wall_costs, s)
+            jobs[s, "enemy"] = (enemy_size, s, 8)
+            for core, cost in (("bsnes-jg", 5), ("mesen-s", 0), ("mednafen_supafaust", 0)):
+                jobs[s, core] = (screen, s, core, cost, 0, VIEWS - 1)
+        cls.got = dict(zip(jobs, emu.parallel(list(jobs.values()), timeout=600)))
+
+    def each(self, test):
+        for s in SHAPES:
+            with self.subTest(shape=s):
+                test(s, lambda name, s=s: self.got[s, name])
+
+    def test_path_matches_reference(self):
+        def test(s, got):
+            for part in ("path 1", "path 2"):
+                wrong, bus, work = got(part)
+                self.assertEqual((wrong, bus), ([], (0, 0)))
+            self.assertEqual(len(got("path 1")[2]) + len(got("path 2")[2]), VIEWS)
+        self.each(test)
+
+    def test_random_lists_match_reference(self):
+        self.each(lambda s, got: self.assertEqual(got("random"), []))
+
+    def test_screen_in_three_emulators(self):
+        def test(s, got):
+            for core in ("bsnes-jg", "mesen-s", "mednafen_supafaust"):
+                r = got(core)
+                print(s, core, r, file=sys.stderr)
+                self.assertEqual((r.get("error"), r.get("first_wrong"), r.get("bus")), (None, [], (0, 0)))
+                self.assertEqual(r["views"], VIEWS - 1)
+                self.assertGreaterEqual(min(r["gaps"]), 3)      # 20 pictures a second at most
+                if r["tool"]:
+                    self.assertEqual(r["tool"], list(range(132, 140)))       # it sways
+        self.each(test)
+
+    def test_wall_cost(self):
+        def test(s, got):
+            pixel, column = got("cost")
+            work = got("path 1")[2] + got("path 2")[2]
+            mean = average_column(column, work)
+            fields = np.array([w["draw"] for w in work]) / FIELD
+            print(f"{s}: {pixel:.2f} clocks a wall pixel, {mean:.1f} a wall column on average "
+                  f"{ {k: round(v, 1) for k, v in column.items()} }; fields to draw a view: median "
+                  f"{np.median(fields):.2f}, 95% {np.percentile(fields, 95):.2f}, most {fields.max():.2f}",
+                  file=sys.stderr)
+            self.assertLessEqual(pixel, 11.5)
+            self.assertLessEqual(mean, 400)
+        self.each(test)
+
+    def test_enemy_is_readable_at_a_distance(self):
+        def test(s, got):
+            print(s, "enemy at 8 body-heights:", got("enemy"), file=sys.stderr)
+            self.assertGreaterEqual(got("enemy")["rows"], 8)
+        self.each(test)
+
+
+if __name__ == "__main__":
+    unittest.main()

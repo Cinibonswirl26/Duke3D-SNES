@@ -25,6 +25,35 @@ Pass condition: 0 torn or wrong pixels over 3,600 fields. **Met in three emulato
 
 Wide needs two blanking periods per picture, so it can never exceed 30 pictures a second.
 
+## M2: walls, floors and enemies
+
+Pass conditions: at most 11.5 GSU clocks a wall pixel and 400 a wall column, and an enemy at
+least 8 rows tall at 8 body-heights. **Met by both shapes; the wide one has no margin on
+columns.** `tests/emu/test_draw.py` checks all of it, charging 5 clocks for every Game Pak
+RAM byte read, which emulators leave out.
+
+| | Tall, 112x128 | Wide, 128x88 |
+|---|---|---|
+| Views on the test path that differ from the reference by any byte | 0 of 516 | 0 of 516 |
+| Random piece lists that differ | 0 of 150 | 0 of 150 |
+| Wrong 3D windows on screen along the path, in each of three emulators | 0 | 0 |
+| Clocks per wall pixel (limit 11.5) | 10.0 | 11.0 |
+| Clocks per wall column, average over the path (limit 400) | 390 | 399 |
+| ... texture does not repeat, near / far wall | 355 / 340 | 366 / 350 |
+| ... repeats once, near / far | 388 / 373 | 400 / 384 |
+| ... each further repeat | +66 | +67 |
+| Enemy at 8 body-heights, rows x columns of the picture | 16 x 8 | 9 x 8 |
+| Fields to draw a view: median, 95%, most | 1.07, 1.41, 1.80 | 1.11, 1.48, 1.86 |
+| Longest time the picture upload holds the RAM bus, fields per picture | 0.35 | 0.31 |
+
+20 pictures a second allows 3 fields per picture. Drawing and uploading leave about 1.6 fields
+in a typical view and 0.8 in the busiest one for the 3D geometry, which is not written yet: here
+the piece lists are prepared on a PC by `tools/portal.py`. **So 20 pictures a second is still a
+forecast until M4.**
+
+The on-screen check leaves out the areas behind the hand-held tool and the sight; hardware
+sprites are checked by the M1 test.
+
 ## First level statistics
 
 Counts from one owner's own v1.4 GRP (44,348,015 bytes). Numbers only; no content.

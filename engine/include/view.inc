@@ -38,7 +38,8 @@ HUD_TOP     = VIEW_TOP + VIEW_LINES
 BLANK_TOP   = HUD_TOP + HUD_LINES
 
 ; Game Pak RAM, bank $70
-SAVE_AREA   = $0000             ; 8 KB
+GSU_VARS    = $0000             ; 512 bytes in reach of LMS and SMS
+SAVE_AREA   = $0200             ; 7.5 KB
 FB0         = $2000
 FB1         = FB0 + FB_SIZE
 GSU_PARAM   = $9000             ; 1 KB job parameters

@@ -1,0 +1,55 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Copy one prepared view from ROM to the piece list. Stands in for the 3D
+; geometry stage, which will write the same list. Views start in bank VIEW_BANK
+; with a directory: 4 bytes per view, address then bank. A view is its length in
+; words, the horizon row plus 1, then the list.
+.p816
+.include "view.inc"
+.include "draw.inc"
+VIEW_BANK = $48
+.export unpack_view
+
+.segment "GSU"
+.align 16
+unpack_view:
+  ibt r0,#0
+  ramb
+  iwt r0,#VIEW_BANK
+  romb
+  cache
+  lm r0,(P_VIEW)
+  add r0
+  to r14
+  add r0
+  to r1
+  getb
+  inc r14
+  with r1
+  getbh
+  inc r14
+  getb
+  romb
+  move r14,r1
+  to r12
+  getb
+  inc r14
+  with r12
+  getbh
+  inc r14
+  getb
+  inc r14
+  sms (V_HOR),r0
+  inc r14                       ; the horizon is stored as a word
+  iwt r1,#LIST
+  iwt r13,#@word
+@word:
+  getb
+  inc r14
+  getbh
+  inc r14
+  stw (r1)
+  inc r1
+  loop
+  inc r1
+  stop
+  nop

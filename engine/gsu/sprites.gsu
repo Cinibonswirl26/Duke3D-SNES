@@ -1,0 +1,274 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Objects in the world: flat pictures facing the viewer, scaled by distance.
+;
+; When the piece list reaches a sprite, the open window of every column it
+; covers is exactly what can be seen of its sector, so that window is saved.
+; Once all walls are drawn, sprites are drawn farthest first inside their windows.
+;
+;   word 0  $8000
+;        1  x0 | n << 8
+;        2  height of the top above the eye * 16
+;        3  height of the bottom
+;        4  s
+;        5  texels per row, 8.8
+;        6  texture column of x0, 8.8
+;        7  texture columns per screen column, 8.8
+;        8  slot << 12 | ROM bank
+;        9  shade + 1; texels are stored plus 1, and 0 is transparent
+.p816
+.include "view.inc"
+.include "draw.inc"
+.export sprite_mark, draw_sprites
+.import next_piece
+
+.segment "GSU"
+sprite_mark:
+  lms r5,(V_SP)
+  lms r4,(V_SW)
+  from r10
+  stw (r5)
+  inc r5
+  inc r5
+  from r4
+  stw (r5)
+  inc r5
+  inc r5
+  sms (V_SP),r5
+  ldw (r10)                     ; x0 | n << 8
+  to r12
+  hib
+  lob
+  add r0
+  add r0
+  add r0
+  add r0
+  iwt r1,#COLS+5
+  with r1
+  add r0
+  iwt r13,#@save
+@save:
+  ldb (r1)
+  stb (r4)
+  inc r4
+  inc r1
+  ldb (r1)
+  stb (r4)
+  with r1
+  add #15
+  loop
+  inc r4
+  sms (V_SW),r4
+  with r10
+  add #15
+  with r10
+  add #3
+  iwt r15,#next_piece
+  nop
+
+.align 16
+draw_sprites:
+  cache
+next_sprite:
+  lms r5,(V_SP)
+  iwt r0,#SPR_STACK
+  cmp r5
+  bne @draw
+  nop
+  stop
+  nop
+@draw:
+  with r5
+  sub #4
+  sms (V_SP),r5
+  to r10
+  ldw (r5)
+  inc r5
+  inc r5
+  to r5
+  ldw (r5)                      ; r5 = saved windows
+  to r3
+  ldw (r10)                     ; x0 | n << 8
+  inc r10
+  inc r10
+  from r3
+  hib
+  add r0
+  add r5
+  sms (S_END),r0
+  from r3
+  lob
+.ifndef WIDE
+  swap
+  lsr                           ; x0 * 128
+.endif
+  lm r3,(P_FB)
+  with r3
+  add r0
+.ifdef WIDE
+  iwt r0,#STEP_Y
+  with r3
+  sub r0
+.else
+  dec r3
+.endif
+  to r7
+  ldw (r10)                     ; top
+  inc r10
+  inc r10
+  to r8
+  ldw (r10)                     ; bottom
+  inc r10
+  inc r10
+  to r6
+  ldw (r10)                     ; s
+  inc r10
+  inc r10
+  to r9
+  ldw (r10)                     ; r9 = texels per row
+  inc r10
+  inc r10
+  lms r1,(V_HOR)
+  from r7
+  fmult
+  from r1
+  sub r0
+  sms (S_TOP),r0
+  from r8
+  fmult
+  from r1
+  sub r0
+  sms (S_BOT),r0
+  to r11
+  ldw (r10)                     ; r11 = texture column
+  inc r10
+  inc r10
+  to r1
+  ldw (r10)
+  inc r10
+  inc r10
+  to r2
+  ldw (r10)
+  sms (S_TEX),r2
+  from r2
+  romb
+  inc r10
+  inc r10
+  ldw (r10)
+  sms (S_SHADE),r0
+  move r10,r1                   ; r10 = its step
+.ifdef WIDE
+  iwt r2,#STEP_Y
+.endif
+  iwt r13,#sprite_pixel
+sprite_column:
+  ldw (r5)
+  inc r5
+  inc r5
+  to r7
+  lob                           ; r7 = first row
+  to r8
+  hib                           ; r8 = end row
+  lms r0,(S_BOT)
+  cmp r8
+  bge @bottom
+  nop
+  move r8,r0
+@bottom:
+  lms r0,(S_TOP)
+  cmp r7
+  blt @top
+  nop
+  move r7,r0
+@top:
+  from r8
+  to r12
+  sub r7
+  beq sprite_next
+  nop
+  bmi sprite_next
+  nop
+  from r7                       ; twice the distance from the top edge to the row centre
+  sub r0
+  to r6
+  add r0
+  inc r6
+  from r9
+  lmult
+  from r4
+  to r8
+  lsr                           ; r8 = texture row, 8.8
+.ifdef WIDE
+  from r7
+  swap
+  lsr
+  to r1
+  add r3
+.else
+  from r3
+  to r1
+  add r7
+.endif
+  from r11
+  hib
+  swap
+  lsr
+  lsr                           ; texture column * 64
+  lms r4,(S_TEX)
+  to r7
+  or r4                         ; r7 = ROM page
+  lob
+  swap
+  with r8
+  add r0
+  lms r6,(S_SHADE)
+  to r14
+  merge
+  with r8
+  add r9
+sprite_pixel:
+  getb
+  to r14
+  merge
+  sub r6                        ; borrows if the texel is 0
+  bcc @clear
+  with r8                       ; (for the next instruction on both paths)
+  add r9
+  stb (r1)
+.ifdef WIDE
+  with r1
+  add r2
+  loop
+  nop
+.else
+  loop
+  inc r1
+.endif
+  bra sprite_next
+  nop
+@clear:
+  add r9
+.ifdef WIDE
+  with r1
+  add r2
+  loop
+  nop
+.else
+  loop
+  inc r1
+.endif
+sprite_next:
+  with r11
+  add r10
+.ifdef WIDE
+  inc r3
+.else
+  iwt r0,#STEP_X
+  with r3
+  add r0
+.endif
+  lms r0,(S_END)
+  cmp r5
+  bne sprite_column
+  nop
+  iwt r15,#next_sprite
+  nop

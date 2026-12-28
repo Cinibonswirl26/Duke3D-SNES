@@ -48,8 +48,16 @@ class Bsnes:
         self.lib.slip_pad(0, sum(1 << self._bits[b] for b in buttons))
 
     def counter(self, name):
-        """gsu_clocks, ram_reads, bus_rom, bus_ram, go_count, stop_count"""
+        """gsu_clocks, ram_reads, bus_rom, bus_ram, go_count"""
         return C.c_ulonglong.in_dll(self.lib, "slip_" + name).value
+
+    def job_costs(self):
+        """GSU clocks of every finished job so far (the last 4,095), oldest first.
+        The newest job is left out: it may still be running."""
+        n = self.counter("go_count")
+        ring = (C.c_ulonglong * 4096).in_dll(self.lib, "slip_go_clocks")
+        at = [ring[i & 4095] for i in range(max(0, n - 4096), n)]
+        return [b - a for a, b in zip(at, at[1:])]
 
     def last_violation(self):
         return C.c_uint.in_dll(self.lib, "slip_bus_last").value

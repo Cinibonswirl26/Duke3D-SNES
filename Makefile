@@ -8,7 +8,7 @@ CORE := $(B)/engine/boot.o $(B)/engine/gsu.o
 .PHONY: all rom test unit emu emulators guard clean
 .SECONDARY:
 all: rom
-rom: $(B)/optest.sfc $(B)/display_tall.sfc $(B)/display_wide.sfc
+rom: $(B)/optest.sfc $(B)/display_tall.sfc $(B)/display_wide.sfc $(B)/scene_tall.sfc $(B)/scene_wide.sfc
 
 emulators:
 	tests/harness/setup.sh
@@ -30,6 +30,7 @@ $(B)/optest.bin: $(CORE) $(B)/optest/main.o $(B)/optest/optable.o $(B)/optest/op
 # The engine is built once per window shape
 $(B)/display/assets_tall.bin $(B)/display/assets_wide.bin &: tests/rom/display/picture.py tools/vidbank.py | $(B)/display
 	$(PY) tests/rom/display/picture.py $(B)/display
+CONTENT := $(wildcard content/original/gen/*.py) tools/tables.py tools/portal.py tools/draw_spec.py tools/vidbank.py
 S := tall
 F :=
 include mk/shape.mk

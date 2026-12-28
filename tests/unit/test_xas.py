@@ -83,6 +83,14 @@ class Lints(unittest.TestCase):
         self.bad("with r1\n to r14\n cache", "CACHE")
         self.good("iwt r14,#5\n" + " nop\n" * 7 + " cache")
 
+    def test_macro_state(self):
+        define = ".macro fetch\n inc r14\n nop\n.endmacro\n"
+        self.good(define + " cache")                    # a definition does not run
+        self.bad(define + " fetch\n cache", "CACHE")    # its use does
+        self.good(define + " fetch\n" + " nop\n" * 7 + " cache")
+        self.bad(".macro m\n inc r14\n cache\n.endmacro", "CACHE")
+        self.bad(".macro jump\n loop\n.endmacro\n jump\n ibt r0,#1", "delay slot")
+
     def test_fmult_r4(self):
         self.bad("to r4\n fmult", "r4")
         self.bad("with r4\n lmult", "r4")
