@@ -101,18 +101,56 @@ class Lints(unittest.TestCase):
 fine:
 .endmacro
 start:
-@mine:
+mine:
   most r0,r7
 @on:  most r0,r8
-  bra @mine
+  bra mine
   nop
 """
         out, errors = xas.assemble(text)
         self.assertEqual(errors, [])
-        self.assertEqual([out.count(line) for line in ("$27,$10", "$28,$10", "@most_fine_1:", "@most_fine_2:", "\n@on:")],
+        self.assertEqual([out.count(line) for line in ("$27,$10", "$28,$10", "\nmost_fine_1:", "\nmost_fine_2:", "\n@on:")],
                          [1] * 5)
         self.bad(".macro one reg\n inc reg\n.endmacro\n one r1,r2", "1 operand")
         self.bad(".macro again\n again\n.endmacro\n again", "uses itself")
+
+    def test_macro_text(self):
+        """Only names are replaced: not in numbers, strings or longer names. Case counts."""
+        text = """.macro put a, b
+  iwt r1,#$b+b
+  .byte %1, "b"
+.endmacro
+.mac Put a, b
+  iwt r2,#a_b+a
+.endmac
+a_b = 5
+  put 1,7
+  Put 1,7
+"""
+        self.assertEqual(build(text).hex(), "f1120001" + "62" + "f20600")
+
+    def test_macro_definitions(self):
+        body = " inc r1\n.endmacro\n"
+        self.bad(".macro m\n" + body + ".macro m\n" + body, "defined twice")
+        self.bad(".macro m\n inc r1\n nop", "never ends")
+        self.bad(".ifdef WIDE\n.macro m\n" + body + ".endif", "on its own")
+        self.bad(".macro m\n.macro n\n" + body, "on its own")
+        self.bad("here: .macro m\n" + body, "on its own")
+        self.bad(".endmacro", "without a macro")
+        self.good(".ifdef WIDE\n nop\n.endif\n.macro m\n.ifdef WIDE\n nop\n.endif\n" + body + " m")
+
+    def test_not_the_gsu(self):
+        for line in ("asl", "clc", "sec", "rts", "xba", "lda #5"):
+            self.bad(line, "not a GSU instruction")
+        self.good("sec = 5\n ibt r1,#sec")
+        self.bad("bra *", "use a label")
+        self.bad("iwt r13,#*+3", "use a label")
+        self.good("iwt r1,#SIZE * 4")
+
+    def test_ibt_range(self):
+        self.assertEqual(build("ibt r1,#$80\n ibt r1,#-128\n ibt r1,#127").hex(), "a180a180a17f")
+        with self.assertRaises(subprocess.CalledProcessError):
+            build("ibt r1,#200")
 
     def test_jump_by_loading_r15(self):
         self.good("to r15\n ldw (r10)\n inc r10")

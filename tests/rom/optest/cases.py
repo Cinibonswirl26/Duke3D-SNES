@@ -46,6 +46,16 @@ case("ibt_neg", "ibt r4,#$80", {}, {4: 0xFF80})
 case("iwt", "iwt r6,#$BEEF", {}, {6: 0xBEEF})
 case("nop", "nop", {0: 9}, {0: 9})
 case("cache", "cache : inc r1", {1: 1}, {1: 2})
+# prefixes where the drawing code relies on them: kept over a taken branch, and without
+# effect on a MOVE
+case("alt3_move", "alt3 : move r5,r9 : from r1 : sub r2", {9: 0x1234, 1: 9, 2: 3}, {5: 0x1234, 0: 6})
+case("alt1_move", "alt1 : move r5,r9 : from r1 : add r2", {9: 0x1234, 1: 9, 2: 3}, {5: 0x1234, 0: 12})
+case("with_with_to", "with r1 : with r2 : to r3 : add r1", {0: 1, 1: 5, 2: 6}, {0: 6, 1: 5, 2: 6, 3: 6})
+case("alt3_over_branch", "from r1 : cmp r2 : bge @t : alt3 : nop : @t: sub r2", {0: 5, 1: 9, 2: 3}, {0: 5, 2: 3}, C)
+case("from_over_branch", "from r1 : cmp r2 : bge @t : from r1 : nop : @t: sub r2", {0: 50, 1: 9, 2: 3}, {0: 6})
+case("ldw_r15", "iwt r0,#@t : stw (r1) : to r15 : ldw (r1) : inc r3 : inc r3 : inc r3 : @t: inc r3",
+     {1: 32, 3: 0}, {3: 2})
+case("moves_self", "moves r5,r5", {5: 0xFFFF}, {5: 0xFFFF}, S | V)
 # arithmetic
 alu("add", "add r2", 0x7FFF, 1, 0x8000, S | V)
 alu("add_carry", "add r2", 0xFFFF, 1, 0, Z | C)

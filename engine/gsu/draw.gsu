@@ -2,21 +2,29 @@
 ; Draw a list of commands: walls, floors and ceilings, column by column. The list and
 ; the column records are described in engine/include/draw.inc.
 ;
-; Every loop must fit the 512-byte code cache together, or each piece would load
-; it again. What runs once per command runs straight from ROM, about 5 clocks a byte.
+; The loops from `hot` on must fit the 512-byte code cache together, or each piece would
+; load them again. What runs once per command runs straight from ROM, about 5 clocks a
+; byte, and so does the short loop of do_close, which only sloping solid walls need.
 .p816
 .include "view.inc"
 .include "draw.inc"
 .export draw_view
 .export do_wall, do_plain, do_bare, do_solid, do_top, do_bottom, do_top_lines, do_bottom_lines, do_close
-.export do_ceiling, do_floor, do_upper, do_lower, do_end
-.import recip, draw_sprites
+.export do_ceiling, do_floor, do_ceiling_slope, do_floor_slope
+.export do_upper, do_lower, do_flipped, do_masked, do_masked_flipped
+.export hot
+.import recip
 
 .segment "GSU"
 
 ; Take the next word of the list
 .macro word reg
   to reg
+  ldw (r10)
+  inc r10
+  inc r10
+.endmacro
+.macro word_r0
   ldw (r10)
   inc r10
   inc r10
@@ -98,6 +106,265 @@ below:
   fmult
 .endmacro
 
+; Columns of a textured wall, from the record at r5. start = where to enter, leave =
+; where to go at the end. masked: texels of 0 are transparent; flipped: upside down.
+; stretch: leave columns whose texels are at least 4 rows high to stretched_columns.
+.macro texture_columns start, leave, masked, flipped, stretch
+  .local done, next, far, scaled, lit, run, last, clear, drawn, pixel, repeat, high
+.if stretch
+high:
+  iwt r15,#stretched_columns
+  nop
+.endif
+done:
+  bra leave
+  nop
+next:
+  with r5
+  add #15
+  inc r5
+.ifdef WIDE
+  inc r3
+.else
+  iwt r0,#STEP_X
+  with r3
+  add r0
+.endif
+start:
+  ldw (r5)
+  to r7
+  lob
+  hib
+  to r12
+  sub r7
+  bmi done
+  nop
+  beq next
+  from r5
+  bic #14
+  to r13
+  ldw (r0)                      ; r13 = s
+  inc r0
+  inc r0
+  to r6
+  ldw (r0)                      ; r6 = u*s/64
+  row_address
+  ibt r0,#TABLE_BANK
+  romb
+  iwt r14,#recip
+  from r13
+  hib
+  sub #15
+  bcc far
+  from r13
+  lsr                           ; near: R = 2^25/s, then u * 8
+  lsr
+  bic #1
+  with r14
+  add r0
+.if stretch
+  lms r4,(V_K)                  ; 1024*s/K rows show 64 texels
+  from r13
+  cmp r4
+  bge high
+  nop
+.endif
+  recip_row
+  lsr
+  lsr
+  with r9
+  lsr
+  with r9
+  lsr
+  with r9
+  lsr                           ; R = 2^22/s
+  bra scaled
+  lsr
+far:                           ; far: R = 2^22/s, then u
+  add r13
+  with r14
+  add r0
+  recip_row
+scaled:
+  add r11                       ; plus the offset, above it only the light
+  swap
+  lsr
+  lsr
+  iwt r4,#$0FC0
+  and r4                        ; r0 = texture column * 64
+  lms r6,(V_IK)
+  with r13
+  fmult
+  sms (V_ROWS),r13
+  lms r6,(V_K)
+  from r9
+  to r6
+  lmult
+  with r4
+  add r4                        ; carry = half
+  with r6
+  adc #0                        ; r6 = texels per row, 8.8, rounded
+  with r7
+  lmult
+  with r8
+  add r4                        ; r8 = v at the top of the first row, with more above bit 13
+  to r7
+  or r10                        ; high byte = ROM page
+  lob
+  to r14
+  swap                          ; r14 = column offset within the page
+  from r9
+  add r11                       ; sector light plus distance
+  hib
+  lsr
+  lsr
+.ifdef WIDE
+  lsr
+.endif
+  to r4
+  lsr
+  ibt r0,#8
+  cmp r4
+  bge lit
+  with r6                       ; (first half of a MOVE, on both paths)
+  move r4,r0
+  with r6
+lit:
+  to r9
+  from r8
+  add r8
+  add r0
+  to r8
+  lsr
+  with r8
+  lsr                           ; r8 = v, 0-63
+  not
+  lsr
+  to r6
+  lsr                           ; texels left before the texture repeats
+.if flipped
+  move r8,r6                    ; read the texture backwards
+.endif
+  with r8
+  add r14
+  with r13
+  fmult
+  inc r13                       ; r13 = rows until then
+  from r10
+  romb
+.if masked
+  inc r4                        ; texels are stored plus 1, and 0 is transparent
+.endif
+.if flipped
+  with r9
+  not
+  inc r9
+.endif
+  move r6,r4                    ; r6 = shade
+run:                       ; r12 = rows left
+  from r13
+  sub r12
+  bcs last
+  with r13                      ; (first half of a MOVE, on both paths)
+  to r12
+  with r0
+last:
+  to r4                         ; r4 < 0: so many rows remain after this run
+  to r14
+  merge
+  iwt r13,#pixel           ; while the first texel is read
+  with r8
+  add r9
+.if masked
+.ifdef WIDE
+  getb
+pixel:
+.else
+pixel:
+  getb
+.endif
+  to r14
+  merge
+  sub r6                        ; borrows if the texel is 0
+  bcc clear
+  with r8                       ; (for the next instruction on both paths)
+  add r9
+  stb (r1)
+.ifdef WIDE
+  with r1
+  add r2
+  loop
+  getb
+.else
+  loop
+  inc r1
+.endif
+  bra drawn
+  nop
+clear:
+  add r9
+.ifdef WIDE
+  with r1
+  add r2
+  loop
+  getb
+.else
+  loop
+  inc r1
+.endif
+drawn:
+.else
+.ifdef WIDE                     ; 11 cycles a pixel
+  getb
+pixel:
+  to r14
+  merge
+  sub r6
+  stb (r1)
+  with r8
+  add r9
+  with r1
+  add r2
+  loop
+  getb
+.else                           ; 10 cycles a pixel
+pixel:
+  getb
+  to r14
+  merge
+  sub r6
+  stb (r1)
+  with r8
+  add r9
+  loop
+  inc r1
+.endif
+.endif
+  to r12
+  from r4
+  not
+  bpl repeat
+  inc r12                       ; r12 = rows left
+  iwt r15,#next
+  nop
+repeat:
+  with r8
+  sub r9
+  iwt r0,#$4000                 ; step back by one repeat
+  with r8
+.if flipped
+  add r0
+.else
+  sub r0
+.endif
+  lms r0,(V_ROWS)
+  lsr
+  to r13
+  lsr
+  bra run
+  inc r13
+.endmacro
+
 .align 16
 draw_view:
   ibt r0,#0
@@ -118,6 +385,7 @@ draw_view:
   lms r1,(V_HOR)
   iwt r0,#128
   sub r1
+  swap
   sms (V_GOFF),r0
   iwt r0,#SPR_STACK
   sms (V_SP),r0
@@ -132,6 +400,11 @@ draw_view:
 hot:
   cache
   next_command
+hot_wall:                       ; back to the usual wall columns. In the same 16 bytes as hot,
+  cache                         ; so the cache holds the same code
+  iwt r15,#wall_column
+  nop
+.assert hot_wall - hot < 16, error, "hot_wall must share the first 16 bytes with hot"
 
 ; --- s and u of every column: r1 = record, r2-r5 = s and its step, r6-r9 = u -----
 su_column:
@@ -163,11 +436,9 @@ flat_column:
   to r8
   hib                           ; r8 = window bottom
   inc r1
-  from r7                       ; shut the window; if there is an opening, its rows
-  stb (r1)                      ; overwrite this
-  with r1
+  stb (r1)                      ; shut the window; if there is an opening, its rows
+  with r1                       ; overwrite this
   sub r4
-  from r7
   stb (r1)
   inc r1
   from r2
@@ -203,7 +474,6 @@ flat_column:
   store_row r10,r11
   move r10,r0
   step32 row_low,row,step_low,step
-  from r10
   stb (r1)
   inc r1
 .endmacro
@@ -215,7 +485,6 @@ line_column:
   hib
   with r1
   sub r14
-  from r10
   stb (r1)
   inc r1
   line_edge r2,r3,r4,r5
@@ -233,6 +502,7 @@ part_done:
   next_command
 
 ; --- floor or ceiling rows in the flat colours of a gradient ---------------------
+; r8 = page << 8; r10, r11 = its row at the top of the picture and the step, 8.8
 span_column:
   ldw (r5)
   with r5
@@ -247,7 +517,9 @@ span_column:
   beq span_next
   nop
   row_address
-  from r8
+  from r10
+  hib
+  add r8
   to r14
   add r7
 .ifdef WIDE
@@ -278,206 +550,56 @@ span_next:
 .endif
   with r8
   xor r4
+  with r10
   bra span_column
-  nop
+  add r11
 span_done:
-  next_command
-
-; --- textured wall ---------------------------------------------------------------
-wall_done:
   bra part_done
   nop
-wall_next:
-  with r5
-  add #15
-  inc r5
-.ifdef WIDE
-  inc r3
-.else
-  iwt r0,#STEP_X
-  with r3
-  add r0
-.endif
-wall_column:
-  ldw (r5)
-  to r7
-  lob
-  hib
-  to r12
-  sub r7
-  bmi wall_done
-  nop
-  beq wall_next
-  from r5
-  bic #14
-  to r13
-  ldw (r0)                      ; r13 = s
-  inc r0
-  inc r0
-  to r6
-  ldw (r0)                      ; r6 = u*s/64
-  row_address
-  ibt r0,#TABLE_BANK
-  romb
-  iwt r14,#recip
-  from r13
-  hib
-  sub #15
-  bcc @far
-  from r13
-  lsr                           ; near: R = 2^25/s, then u * 8
-  lsr
-  bic #1
-  with r14
-  add r0
-  recip_row
-  lsr
-  lsr
-  with r9
-  lsr
-  with r9
-  lsr
-  with r9
-  lsr                           ; R = 2^22/s
-  bra @scaled
-  lsr
-@far:                           ; far: R = 2^22/s, then u
-  add r13
-  with r14
-  add r0
-  recip_row
-@scaled:
-  add r11                       ; plus the offset, above it only the light
-  swap
-  lsr
-  lsr
-  iwt r6,#$0FC0
-  and r6                        ; r0 = texture column * 64
-  from r7
-  to r4
-  add r7
-  inc r4                        ; r4 = twice the row centre
-  to r7
-  or r10                        ; high byte = ROM page
-  lob
-  to r14
-  swap                          ; r14 = column offset within the page
-  lms r6,(V_IK)
-  with r13
-  fmult
-  sms (V_ROWS),r13
-  lms r6,(V_K)
-  from r9
-  to r6
-  fmult
-  inc r6                        ; r6 = texels per row, 8.8, never too small
-  from r4
-  lmult
-  with r4
-  lsr
-  with r8
-  add r4                        ; r8 = v at the first row, with more above bit 13
-  from r9
-  add r11                       ; sector light plus distance
-  hib
-  lsr
-  lsr
-.ifdef WIDE
-  lsr
-.endif
-  to r4
-  lsr
-  ibt r0,#8
-  cmp r4
-  bge @lit
-  with r6                       ; (first half of a MOVE, on both paths)
-  move r4,r0
-  with r6
-@lit:
-  to r9
-  from r8
-  add r8
-  add r0
-  to r8
-  lsr
-  with r8
-  lsr                           ; r8 = v, 0-63
-  not
-  lsr
-  to r6
-  lsr                           ; texels left before the texture repeats
-  with r8
-  add r14
-  with r13
-  fmult
-  inc r13                       ; r13 = rows until then
-  from r10
-  romb
-  move r6,r4                    ; r6 = shade
-wall_run:                       ; r12 = rows left
-  from r13
-  sub r12
-  bcs @last
-  with r0                       ; (first half of a MOVE, on both paths)
-  with r13
-  to r12
-  with r0
-@last:
-  to r4                         ; r4 < 0: so many rows remain after this run
-  to r14
-  merge
-  iwt r13,#wall_pixel           ; while the first texel is read
-  with r8
-  add r9
-.ifdef WIDE                     ; 11 cycles a pixel
-  getb
-wall_pixel:
-  to r14
-  merge
-  sub r6
-  stb (r1)
-  with r8
-  add r9
-  with r1
-  add r2
-  loop
-  getb
-.else                           ; 10 cycles a pixel
-wall_pixel:
-  getb
-  to r14
-  merge
-  sub r6
-  stb (r1)
-  with r8
-  add r9
-  loop
-  inc r1
-.endif
-  to r12
-  from r4
-  not
-  bpl @repeat
-  inc r12                       ; r12 = rows left
-  iwt r15,#wall_next
-  nop
-@repeat:
-  with r8
-  sub r9
-  iwt r0,#$4000                 ; step back by one repeat
-  with r8
-  sub r0
-  lms r0,(V_ROWS)
-  lsr
-  to r13
-  lsr
-  bra wall_run
-  inc r13
+
+; --- textured wall ---------------------------------------------------------------
+  texture_columns wall_column, part_done, 0, 0, 1
 hot_end:
 .out .sprintf("drawing loops: %d of 512 bytes", hot_end - hot)
 .assert hot_end - hot <= 512, error, "the drawing loops must fit the code cache"
 
 ; ===== The start of each command, straight from ROM ===========================
+; r5 = first row list entry of a part. What the cache still holds after the loops comes
+; first: floors and ceilings start most often.
+do_floor:
+  ibt r5,#R_FLOOR
+  inc r10
+span_flat:
+  word r6                       ; colour | page << 8
+  sms (V_LP),r10
+  lms r10,(V_GOFF)
+  ibt r11,#0
+span:
+  lms r0,(V_CP)
+  with r5
+  add r0
+  from r6
+  hib
+  to r8
+  swap
+  ibt r0,#TABLE_BANK
+  romb
+  lms r3,(V_DST)
+  ibt r2,#16
+  iwt r4,#$0100
+.ifdef WIDE
+  iwt r9,#STEP_Y
+.else
+  iwt r9,#STEP_X
+.endif
+  iwt r13,#span_pixel
+  iwt r15,#span_column
+  nop
+do_ceiling:
+  ibt r5,#R_CEILING
+  bra span_flat
+  inc r10
+
 ; Columns of a piece: set V_N, V_CP and V_DST, and mark the end of its row lists.
 ; Leaves r1 = first record, r12 = columns.
 .macro piece_start
@@ -644,69 +766,299 @@ do_close:
   nop
   next_command
 
-; r5 = first row list entry of a part
-do_ceiling:
-  lms r5,(V_CP)
-  with r5
-  add #R_CEILING
-  bra span
+do_ceiling_slope:
+  ibt r5,#R_CEILING
+  bra span_slope
   inc r10
-do_floor:
-  lms r5,(V_CP)
-  with r5
-  add #R_FLOOR
+do_floor_slope:
+  ibt r5,#R_FLOOR
   inc r10
-span:
+span_slope:
   word r6                       ; colour | page << 8
-  from r6
-  hib
-  swap
-  lms r1,(V_GOFF)
-  to r8
-  add r1
-  ibt r0,#TABLE_BANK
-  romb
-  lms r3,(V_DST)
-  ibt r2,#16
-  iwt r4,#$0100
-.ifdef WIDE
-  iwt r9,#STEP_Y
-.else
-  iwt r9,#STEP_X
-.endif
-  iwt r13,#span_pixel
-  iwt r15,#span_column
+  word r7
+  word r11
+  sms (V_LP),r10
+  move r10,r7
+  iwt r15,#span
   nop
 
 do_upper:
-  lms r5,(V_CP)
-  with r5
-  add #R_UPPER
-  bra wall
+  ibt r5,#R_UPPER
+  iwt r13,#wall_column
+  bra texture
   inc r10
 do_lower:
-  lms r5,(V_CP)
-  with r5
-  add #R_LOWER
+  ibt r5,#R_LOWER
+  iwt r13,#wall_column
+  bra texture
   inc r10
-wall:
+
+; The rarer kinds have a word more, the rows to fill, and load loops of their own
+do_flipped:
+  iwt r13,#flipped_loops
+  bra texture_rows
+  inc r10
+do_masked:
+  iwt r13,#masked_loops
+  bra texture_rows
+  inc r10
+do_masked_flipped:
+  iwt r13,#masked_flipped_loops
+  inc r10
+texture_rows:
+  word r5
+texture:
+  lms r0,(V_CP)
+  with r5
+  add r0
   word r11                      ; light << LIGHT_SHIFT | u offset
   word r2                       ; v at the eye * 4 << 8 | horizon
 .ifdef WIDE
   sms (V_VH),r2
   iwt r2,#STEP_Y
 .endif
-  word r0
+  word_r0
   sms (V_K),r0
-  word r0
+  word_r0
   sms (V_IK),r0
-  word r0                       ; slot << 12 | ROM bank
+  word_r0                    ; slot << 12 | ROM bank
   sms (V_LP),r10
   move r10,r0
   lms r3,(V_DST)
-  iwt r15,#wall_column
+  jmp r13
   nop
 
-do_end:
-  iwt r15,#draw_sprites
+.macro own_loops start, masked, flipped
+  .local leave
+  cache
+  iwt r15,#start
   nop
+leave:
+  lms r10,(V_LP)
+  iwt r15,#hot                  ; back to the usual loops
+  nop
+  texture_columns start, leave, masked, flipped, 0
+.endmacro
+
+.align 16
+flipped_loops:
+  own_loops flipped_column, 0, 1
+.align 16
+masked_loops:
+  own_loops masked_column, 1, 0
+.align 16
+masked_flipped_loops:
+  own_loops masked_flipped_column, 1, 1
+
+; ===== Wall columns whose texels are at least 4 rows high =======================
+; The usual loop moves v by 1/256 texel at best, so over many rows the lines between
+; large texels would drift. Here each texel is drawn as a run of rows, and the rows
+; where one ends are added up instead. That also costs less for each pixel.
+; In: as for wall_column. r2, r3, r5, r10 and r11 keep their meaning.
+.align 16
+stretched_columns:
+  cache
+  bra high_column
+  nop
+high_done:
+  lms r10,(V_LP)
+  iwt r15,#hot
+  nop
+high_back:
+  iwt r15,#hot_wall
+  nop
+high_next:
+  with r5
+  add #15
+  inc r5
+.ifdef WIDE
+  inc r3
+.else
+  iwt r0,#STEP_X
+  with r3
+  add r0
+.endif
+high_column:
+  ldw (r5)
+  to r7
+  lob                           ; r7 = first row
+  hib
+  to r8
+  sub r7                        ; r8 = rows
+  bmi high_done
+  nop
+  beq high_next
+  from r5
+  bic #14
+  to r13
+  ldw (r0)                      ; r13 = s
+  inc r0
+  inc r0
+  to r12
+  ldw (r0)                      ; r12 = u*s/64
+  from r13
+  hib
+  sub #15
+  bcc high_back
+  nop
+  lms r4,(V_K)
+  from r13
+  cmp r4
+  blt high_back
+  nop
+  row_address
+  ibt r0,#TABLE_BANK
+  romb
+  iwt r14,#recip
+  from r13
+  lsr
+  lsr
+  bic #1
+  with r14
+  add r0
+  lms r6,(V_IK)
+  from r13
+  to r9
+  fmult                         ; r9 = rows per texel, 8.8
+  getb
+  inc r14
+  to r13
+  getbh                         ; r13 = R = 2^25/s
+  move r6,r12
+  from r13
+  fmult
+  lsr
+  lsr
+  lsr
+  add r11
+  swap
+  lsr
+  lsr
+  iwt r4,#$0FC0
+  to r12
+  and r4
+  from r10
+  romb
+  from r10
+  hib
+  swap
+  to r12
+  or r12                        ; r12 = address of the texture column
+  lms r6,(V_K)
+  from r13
+  fmult
+  lsr
+  lsr
+  lsr                           ; texels per row, 8.8, rounded down
+.ifdef WIDE
+  lms r4,(V_VH)
+.else
+  move r4,r2
+.endif
+  to r6
+  from r4
+  lob
+  with r7
+  sub r6                        ; r7 = rows below the horizon
+  from r7
+  to r6
+  mult r0
+  from r4
+  lsr
+  lsr                           ; v at the eye, 8.8, plus up to 1/8
+  add r6
+  iwt r6,#176
+  sub r6                        ; less all that this can be too large by
+  hib
+  to r6
+  sex                           ; r6 = the first texel to be seen, or one or two before it
+  ibt r0,#63
+  and r6
+  to r14
+  add r12
+  inc r6
+  from r6
+  add r6
+  add r0
+  with r4
+  hib
+  to r6
+  sub r4                        ; r6 = 4 * texels from the eye to its lower edge
+  from r9
+  lmult
+  lsr
+  with r4
+  ror
+  lsr
+  with r4
+  ror                           ; r4 = that in rows, 8.8. Whole rows count modulo 256
+  iwt r0,#$00FF
+  with r4
+  add r0                        ; and rounded up
+  from r13
+  lsr
+  lsr
+  lsr
+  add r11
+  hib
+  lsr
+  lsr
+.ifdef WIDE
+  lsr
+.endif
+  to r6
+  lsr                           ; r6 = shade; so near it is the light alone
+  iwt r13,#high_pixel
+  bra high_test
+  from r4
+high_texel:
+  with r4
+  add r9
+  inc r14
+  ibt r0,#63
+  and r14
+  bne high_test
+  from r4                       ; (for HIB; IWT drops it)
+  iwt r0,#64
+  with r14
+  sub r0                        ; the texture repeats
+  from r4
+high_test:
+  hib
+  sub r7
+  sex                           ; r0 = rows of this texel to draw
+  beq high_texel
+  nop
+  bmi high_texel
+  nop
+  move r12,r0
+  with r7
+  add r12
+  with r8
+  sub r12                       ; r8 = rows left after it
+  bpl high_fits
+  nop
+  with r12
+  add r8
+  ibt r8,#0
+high_fits:
+  getb
+  sub r6
+high_pixel:
+  stb (r1)
+.ifdef WIDE
+  with r1
+  add r2
+  loop
+  nop
+.else
+  loop
+  inc r1
+.endif
+  moves r8,r8
+  bne high_texel
+  nop
+  iwt r15,#high_next
+  nop
+high_end:
+.assert high_end - stretched_columns <= 512, error, "the loops for high texels must fit the code cache"

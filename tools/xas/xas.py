@@ -45,9 +45,15 @@ ONE_REG = {"to": (0x10, 0, 15), "with": (0x20, 0, 15), "from": (0xB0, 0, 15),
 MEM = {"stw": (0x30, []), "stb": (0x30, [ALT1]), "ldw": (0x40, []), "ldb": (0x40, [ALT1])}
 OTHER = {"link", "ljmp", "move", "moves", "ibt", "iwt", "lm", "lms", "sm", "sms"}
 MNEMONICS = set(IMPLIED) | set(BRANCH) | set(ALU) | set(ONE_REG) | set(MEM) | OTHER
+# 65816 instructions that the GSU lacks. ca65 would take them without a word.
+FOREIGN = set("""asl bit brk brl clc cld cli clv cop cpx cpy dex dey eor inx iny jml jsl jsr lda ldx ldy mvn mvp
+ora pea pei per pha phb phd phk php phx phy pla plb pld plp plx ply rep rti rtl rts sec sed sei sep sta stp stx
+sty stz tax tay tcd tcs tdc trb tsb tsc tsx txa txs txy tya tyx wai wdm xba xce""".split())
 
 LINE = re.compile(r"^\s*(?:((?:@|\.)?[A-Za-z_]\w*|):(?!:|=))?\s*(.*)$")
 REG = re.compile(r"^[rR](\d{1,2})$")
+HERE = re.compile(r"(?:^|[-(+*/<>=&|^~#])\*")            # "*" as an address, not as "times"
+NAME = re.compile(r"""("[^"]*"|'[^']*'|[$%]\w+)|(?<![\w@.])([A-Za-z_]\w*)""")     # a name, or what looks like one
 
 
 class XasError(Exception):
@@ -119,6 +125,8 @@ def encode(op, args):
         if n != count:
             raise XasError(f"{op} takes {count} operand(s), found {n}")
 
+    if any(HERE.search(a.replace(" ", "")) for a in args):
+        raise XasError("'*' would be the address of a byte inside the instruction; use a label")
     if op in IMPLIED:
         need(0)
         return list(IMPLIED[op]), len(IMPLIED[op])
@@ -169,9 +177,10 @@ def encode(op, args):
         if not args[1].startswith("#"):
             raise XasError(f"{op} takes an immediate")
         e = args[1][1:].strip()
-        if op == "ibt":
+        if op == "ibt":                     # above 127 it loads a negative number: only as $80 to $FF
+            top = 255 if re.fullmatch(r"\$[0-9A-Fa-f]{2}", e) else 127
             return [0xA0 + r, f".byte <({e})",
-                    f".assert ({e}) >= -128 && ({e}) <= 255, error, \"ibt out of range\""], 2
+                    f".assert ({e}) >= -128 && ({e}) <= {top}, error, \"ibt out of range\""], 2
         return [0xF0 + r, f".word .loword({e})"], 3
     if op in ("lm", "sm", "lms", "sms"):
         need(2)
@@ -245,11 +254,11 @@ class Lint:
 
 class Macro:
     """A ca65 macro, expanded here so that its parameters may be registers. Labels named
-    in .local become cheap local labels, which leave the caller's own @labels alone."""
+    in .local get a new name at each use. Like any label they end the reach of @labels."""
 
     def __init__(self, head):
         name, _, params = head.partition(" ")
-        self.name, self.params = name.lower(), [p.strip() for p in params.split(",") if p.strip()]
+        self.name, self.params = name, [p.strip() for p in params.split(",") if p.strip()]
         self.lines, self.uses = [], 0
 
     def expand(self, args):
@@ -261,21 +270,21 @@ class Macro:
         for line in self.lines:
             code, comment = strip_comment(line)
             if code.split()[:1] == [".local"]:
-                swap.update({n.strip(): f"@{self.name}_{n.strip()}_{self.uses}"
+                swap.update({n.strip(): f"{self.name}_{n.strip()}_{self.uses}"
                              for n in code.split(None, 1)[1].split(",")})
                 continue
-            out.append(re.sub(r"(?<![\w@.])[A-Za-z_]\w*", lambda m: swap.get(m[0], m[0]), code) + comment)
+            out.append(NAME.sub(lambda m: m[1] or swap.get(m[2], m[2]), code) + comment)
         return out
 
 
 def expand_macros(source, name):
     """(line number, text) of the source with its own macros written out."""
-    macros, current, out, errors = {}, None, [], []
+    macros, current, out, errors, begun, conditions = {}, None, [], [], 0, 0
 
     def put(no, raw, depth):
         label, rest = LINE.match(strip_comment(raw)[0]).groups()
         word = rest.split(None, 1)
-        macro = macros.get(word[0].lower()) if word else None
+        macro = macros.get(word[0]) if word else None
         if macro is None:
             out.append((no, raw))
             return
@@ -287,19 +296,29 @@ def expand_macros(source, name):
             put(no, line, depth + 1)
 
     for no, raw in enumerate(source.splitlines(), 1):
-        word = strip_comment(raw)[0].split(None, 1)
+        label, rest = LINE.match(strip_comment(raw)[0]).groups()
+        word = rest.split(None, 1)
         op = word[0].lower() if word else ""
-        if op == ".macro":
-            current = Macro(word[1].strip())
-        elif op == ".endmacro":
-            macros[current.name], current = current, None
-        elif current:
-            current.lines.append(raw)
-        else:
-            try:
+        try:
+            if op in (".macro", ".mac"):
+                if current or conditions or label is not None or len(word) < 2:
+                    raise XasError("a macro must be defined on its own: not inside another one or an .if, no label")
+                current, begun = Macro(word[1].strip()), no
+                if current.name in macros:
+                    raise XasError(f"macro {current.name} is defined twice")
+            elif op in (".endmacro", ".endmac"):
+                if current is None:
+                    raise XasError(f"{op} without a macro")
+                macros[current.name], current = current, None
+            elif current:
+                current.lines.append(raw)
+            else:
+                conditions += op.startswith(".if") - (op == ".endif")
                 put(no, raw, 0)
-            except XasError as e:
-                errors.append(f"{name}:{no}: error: {e}")
+        except XasError as e:
+            errors.append(f"{name}:{no}: error: {e}")
+    if current:
+        errors.append(f"{name}:{begun}: error: macro {current.name} never ends")
     return out, errors
 
 
@@ -311,7 +330,11 @@ def assemble(source, name="<input>"):
         label, rest = LINE.match(code).groups()
         word = rest.split(None, 1)
         op = word[0].lower() if word else ""
-        if op not in MNEMONICS or re.match(r"^\S+\s*(=|:=)", rest):
+        named = re.match(r"^\S+\s*(=|:=)", rest)
+        if op in FOREIGN and not named:
+            errors.append(f"{name}:{no}: error: {op} is not a GSU instruction")
+            continue
+        if op not in MNEMONICS or named:
             out.append(raw)
             if label is not None:
                 lint.label()

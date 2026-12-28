@@ -1,27 +1,19 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Objects in the world: flat pictures facing the viewer, scaled by distance.
+; What is drawn after the walls, farthest first: objects that face the viewer,
+; see-through walls, and flat objects on walls.
 ;
-; When the list reaches a sprite, the open window of every column it
-; covers is exactly what can be seen of its sector, so that window is saved.
-; Once all walls are drawn, sprites are drawn farthest first inside their windows.
-;
-;   word 0  address of do_sprite
-;        1  x0 | n << 8
-;        2  height of the top above the eye * 16
-;        3  height of the bottom
-;        4  s
-;        5  texels per row, 8.8
-;        6  texture column of x0, 8.8
-;        7  texture columns per screen column, 8.8
-;        8  slot << 12 | ROM bank
-;        9  shade + 1; texels are stored plus 1, and 0 is transparent
+; When the list reaches such a thing, the open window of every column it covers is
+; exactly what can be seen of its room, so do_later saves that window. do_next takes the
+; last one saved, which is the farthest, and runs its commands. The list format is in
+; engine/include/draw.inc.
 .p816
 .include "view.inc"
 .include "draw.inc"
-.export do_sprite, draw_sprites
+.export do_later, do_next, do_window, do_sprite
+.import hot
 
 .segment "GSU"
-do_sprite:
+do_later:
   inc r10
   lms r5,(V_SP)
   lms r4,(V_SW)
@@ -35,6 +27,8 @@ do_sprite:
   inc r5
   sms (V_SP),r5
   ldw (r10)                     ; x0 | n << 8
+  inc r10
+  inc r10
   to r12
   hib
   lob
@@ -45,8 +39,8 @@ do_sprite:
   iwt r1,#COLS+R_OPEN
   with r1
   add r0
-  iwt r13,#@save
   ibt r3,#16
+  iwt r13,#@save
 @save:
   ldw (r1)
   stw (r4)
@@ -56,16 +50,49 @@ do_sprite:
   loop
   inc r4
   sms (V_SW),r4
+  ldw (r10)                     ; bytes to skip
+  inc r10
+  inc r10
   with r10
-  add #15
-  with r10
-  add #3
+  add r0
   next_command
 
+; Put the saved window back into the column records. In: r3 = x0 | n << 8, r5 = saved windows
+do_window:
+  inc r10
+  from r3
+  to r12
+  hib
+  from r3
+  lob
+  add r0
+  add r0
+  add r0
+  add r0
+  iwt r1,#COLS+R_OPEN
+  with r1
+  add r0
+  ibt r3,#16
+  iwt r13,#@column
+@column:
+  ldw (r5)
+  inc r5
+  inc r5
+  stw (r1)
+  with r1
+  add r3
+  loop
+  nop
+  iwt r0,#$00FF                 ; the end mark of this row list
+  stw (r1)
+  iwt r15,#hot
+  nop
+
+; The rest stays in the code cache from one object to the next.
+; Out: r3 = x0 | n << 8, r5 = its saved windows
 .align 16
-draw_sprites:
+do_next:
   cache
-next_sprite:
   lms r5,(V_SP)
   iwt r0,#SPR_STACK
   cmp r5
@@ -82,10 +109,14 @@ next_sprite:
   inc r5
   inc r5
   to r5
-  ldw (r5)                      ; r5 = saved windows
+  ldw (r5)
   to r3
-  ldw (r10)                     ; x0 | n << 8
-  inc r10
+  ldw (r10)
+  with r10
+  add #4
+  next_command
+
+do_sprite:
   inc r10
   from r3
   hib
@@ -124,6 +155,10 @@ next_sprite:
   ldw (r10)                     ; r9 = texels per row
   inc r10
   inc r10
+  to r11
+  ldw (r10)                     ; r11 = texture column
+  inc r10
+  inc r10
   lms r1,(V_HOR)
   from r7
   fmult
@@ -135,24 +170,23 @@ next_sprite:
   from r1
   sub r0
   sms (S_BOT),r0
-  to r11
-  ldw (r10)                     ; r11 = texture column
-  inc r10
-  inc r10
   to r1
-  ldw (r10)
+  ldw (r10)                     ; r1 = its step
+  inc r10
+  inc r10
+  ldw (r10)                     ; slot << 12 | texture row at the top
+  sms (S_TEX),r0
   inc r10
   inc r10
   to r2
-  ldw (r10)
-  sms (S_TEX),r2
+  ldw (r10)                     ; shade + 1 | ROM bank << 8
   from r2
+  hib
   romb
-  inc r10
-  inc r10
-  ldw (r10)
+  from r2
+  lob
   sms (S_SHADE),r0
-  move r10,r1                   ; r10 = its step
+  move r10,r1                   ; r10 = step of the texture column
 .ifdef WIDE
   iwt r2,#STEP_Y
 .endif
@@ -184,16 +218,12 @@ sprite_column:
   nop
   bmi sprite_next
   nop
-  from r7                       ; twice the distance from the top edge to the row centre
-  sub r0
+  from r7
   to r6
-  add r0
-  inc r6
+  sub r0                        ; rows below the top edge
   from r9
   lmult
-  from r4
-  to r8
-  lsr                           ; r8 = texture row, 8.8
+  move r8,r4                    ; r8 = texture row, 8.8
 .ifdef WIDE
   from r7
   swap
@@ -211,10 +241,10 @@ sprite_column:
   lsr
   lsr                           ; texture column * 64
   lms r4,(S_TEX)
-  to r7
-  or r4                         ; r7 = ROM page
+  or r4
+  move r7,r0                    ; high byte = ROM page
   lob
-  swap
+  swap                          ; first texel of the column and of the picture
   with r8
   add r0
   lms r6,(S_SHADE)
@@ -267,5 +297,5 @@ sprite_next:
   cmp r5
   bne sprite_column
   nop
-  iwt r15,#next_sprite
+  iwt r15,#do_next
   nop

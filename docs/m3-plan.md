@@ -22,7 +22,9 @@ get (it stops at blocking walls and follows lifts and teleporters).
 | E1L5 | 3,198 | 999 | 80 | 93.1% | 98.1% | 87.3% | 95.1% |
 | E1L6 | 1,924 | 502 | 48 | 95.7% | 99.1% | 93.5% | 97.0% |
 
-The shares are the views drawn in time, for the wide shape, which is the slower one.
+The shares are the views drawn in time, for the wide shape, which is the slower one. **They were
+made before part A.** The forecast with measured costs is in `docs/results.md`; it is up to 4 points
+better and nowhere more than 0.4 worse.
 
 - **Measured:** M2's drawing code, and a trial that adds texture scale and sloping wall edges. The
   trial matched its model in 2,100 random piece lists. The upload adds 0.31 field.
@@ -42,7 +44,7 @@ What this changes:
    walls. The step becomes a fallback that M4 decides on.
 3. **No precomputed visibility.** The walk only enters pieces that are in view. It enters the same
    piece two to three times in busy views; M4 should attack that.
-4. **The 4 KB draw list is too short** for at least 1 to 3% of views, and 32 objects for up to 3%.
+4. **The 4 KB draw list is too short** for at least 1 to 3% of views, and 32 objects for up to 8%.
 5. Geometry needs about 320 KB for the six levels, objects 62 KB more.
 6. 45 of 2,458 rooms do not split cleanly: their outline runs back over itself, mostly at sliding
    or swinging doors that are stored folded. Removing the doubled walls mends 44; the last one has no area.
@@ -63,7 +65,8 @@ Part A has two stops. At each one I show the result before going on.
    | Set up a piece, mixed list | 2,086 | 2,408; 4,332 if the scale changes at every piece | 4,200 |
    | Wall column, average | 409 | 457 | 389 |
 
-   I take one load: set-up matters more than columns. The forecast above uses it.
+   I take one load: set-up matters more than columns. The forecast above uses it. The finished
+   code sets up a piece in 1,703 clocks, and a column takes 439.
 
 **You get:** the measured costs and the forecast run again with them.
 
@@ -94,9 +97,9 @@ Space for those fills is kept free, so there is never a crash or a hole.
 
 | Per view | Limit | Real views over it, worst level |
 |---|---|---|
-| Draw list | 8 KB | about 1.6% with the trial's records |
-| Objects and see-through walls | 48 | 0.69% |
-| Their screen columns, added up | 640 | 0.05% |
+| Draw list | 8 KB | 0.60% |
+| Objects and see-through walls | 48 | 2.9% (0.7% in the next worst level) |
+| Their screen columns, added up | 640 | 0.07% |
 | Pieces entered | 256 | 0.35% |
 | Openings waiting | 128 | cannot be exceeded: they never share a column |
 
@@ -199,7 +202,7 @@ Part B
 ## Risks
 
 - **The cost of 3D work is still a guess.** M4 measures it. If it is double, the worst level reaches
-  20 fps in 79% of views and 15 fps in 94%.
+  20 fps in 82% of views and 15 fps in 94%.
 - **New drawing features may cost more than allowed.** Part A finds out before anything depends on it.
 - **The shared 2 MB is nearly full**, and enemies are only an allowance until they are converted.
 - **bsnes blocks every CPU read of ROM while the GSU draws**, also of the extra part. Snes9x does not,

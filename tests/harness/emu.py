@@ -34,6 +34,8 @@ class Bsnes:
         rom = pathlib.Path(rom).read_bytes()
         if not lib.slip_load(rom, len(rom), str(EXT / "bsnes-jg/Database").encode()):
             raise RuntimeError("bsnes-jg could not load the ROM")
+        for name in ("gsu_clocks", "ram_reads", "bus_rom", "bus_ram", "go_count"):     # from an earlier ROM
+            C.c_ulonglong.in_dll(lib, "slip_" + name).value = 0
         self.wram, self.vram, self.cart = self._mem(6), self._mem(7), self._mem(0)
 
     def _mem(self, kind):

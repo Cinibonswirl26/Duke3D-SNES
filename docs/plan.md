@@ -44,7 +44,7 @@ The player switches between them at any time with Select.
 |---|---|---|
 | ROM the GSU can read | 2,048 KB | With everything in here: 448 textures, 320 enemies, 336 levels (6 x 56), 288 effects/speech, 144 weapons, 160 engine, 352 other incl. 64 reserve |
 | ROM only the CPU can read | 2,048 KB | Sound, speech, music, weapons, menus. Stored twice in the 6 MB file, because emulators show different parts. The new split is in `docs/m3-plan.md` |
-| Game Pak RAM | 64 KB, battery | 112x128 leaves 1,344 bytes spare with a 64-entry piece list |
+| Game Pak RAM | 64 KB, battery | 112x128 leaves 1,344 bytes spare with a 64-entry draw list |
 | Resident CPU code | 48 KB | Tightest limit; checked in CI |
 | CPU per tick | about 77,700 cycles | Start with 16 awake actors |
 

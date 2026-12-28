@@ -10,6 +10,7 @@ Banks are 32 KB. $02 video assets ($03 is GSU code), $04-$07 wall textures, $08-
 creatures, $10-$27 views for TALL, $28-$3F views for WIDE.
 """
 import argparse
+import collections
 import pathlib
 import sys
 
@@ -24,6 +25,7 @@ import portal  # noqa: E402
 import pump_hall  # noqa: E402
 import scuttler  # noqa: E402
 import statusbar  # noqa: E402
+import supplies  # noqa: E402
 import tables  # noqa: E402
 import textures  # noqa: E402
 import vidbank  # noqa: E402
@@ -51,7 +53,7 @@ def art_banks():
     sheet[:64, :64], sheet[:16, 64:80] = gun, cross
     pal = palette.build([gun_colours, cross_colours])
     out = vidbank.build(statusbar.build(), pal, sheet)
-    for end, data in ((TEXTURES, by_columns(textures.build())), (CREATURES, by_columns(scuttler.build())),
+    for end, data in ((TEXTURES, by_columns(textures.build())), (CREATURES, by_columns([*scuttler.build(), supplies.build()])),
                       (VIEWS["tall"], b"")):
         room = (end - VIDEO) * BANK
         if len(out) > room:
@@ -64,15 +66,15 @@ class Scene:
     def __init__(self, shape, bank):
         """bank: gives the contents of a texture or creature bank by its number."""
         self.view = tables.View(shape)
-        self.sectors = pump_hall.build(lambda frame: word(CREATURES, frame))
+        self.sectors = pump_hall.build(lambda slot: word(CREATURES, slot))
         self.picture = draw_spec.Picture(self.view, bank)
-        self.walker = portal.Walker(self.view, self.sectors, self.picture, lambda slot: (word(TEXTURES, slot), 1.0))
+        self.walker = portal.Walker(self.view, self.sectors, self.picture, lambda slot: word(TEXTURES, slot))
         self.cameras = pump_hall.camera()
 
     def draw(self, x, y, angle, phase=0, eye=None):
         """Return (horizon + 1, draw list); the picture is in self.picture."""
         home = next(s for s in self.sectors if portal.contains(s, x, y))
-        eye = home.floor + pump_hall.EYE if eye is None else eye
+        eye = home.z(False, (x, y)) + pump_hall.EYE if eye is None else eye
         commands = self.walker.walk(x, y, eye, angle, self.view.h // 2, phase)
         return self.view.h // 2 + 1, commands
 
@@ -81,12 +83,9 @@ class Scene:
         eye, out = None, []
         for i, (x, y, a) in enumerate(self.cameras):
             home = next(s for s in self.sectors if portal.contains(s, x, y))
-            target = home.floor + pump_hall.EYE
+            target = home.z(False, (x, y)) + pump_hall.EYE
             eye = target if eye is None else eye + (target - eye) * 0.35
             out.append(self.draw(x, y, a, i // 3, eye))
-            used = self.picture.count
-            if used["sprite"] > 32 or used["sprite_columns"] > 680:
-                raise ValueError(f"view {i} has more sprites than the GSU has room for")
         return out
 
 
@@ -98,19 +97,46 @@ def command_addresses(shape):
 
 
 def pack_views(shape, views):
-    """Directory of 4 bytes per view, then the views; none crosses a bank."""
-    banks, address = [bytearray(len(views) * 4)], command_addresses(shape)
-    for i, (horizon, commands) in enumerate(views):
-        words = draw_spec.pack(commands, address)
-        data = np.array([len(words), horizon, *words], "<u2").tobytes()
+    """The banks of views as described in engine/gsu/unpack.gsu. No view crosses a bank."""
+    address = command_addresses(shape)
+    lists = [draw_spec.pack(commands, address) for _, commands in views]
+    common = [w for w, _ in collections.Counter(w for words in lists for w in words).most_common(256)]
+    common += [0] * (256 - len(common))
+    number, start = {w: i for i, w in enumerate(common)}, np.array(common, "<u2").tobytes()
+    banks = [bytearray(start) + bytearray(4 * len(views))]
+    for i, ((horizon, _), words) in enumerate(zip(views, lists)):
+        words += [common[0]] * (-len(words) % 8)                    # nobody reads past the end
+        data = bytearray(np.array([len(words) // 8, horizon], "<u2").tobytes())
+        for j in range(0, len(words), 8):
+            group = words[j:j + 8]
+            data.append(sum(1 << k for k, w in enumerate(group) if w in number))
+            for w in group:
+                data += bytes([number[w]]) if w in number else w.to_bytes(2, "little")
         if len(banks[-1]) + len(data) > BANK:
-            banks.append(bytearray())
+            banks.append(bytearray(start))
         at, bank = BANK + len(banks[-1]), VIEWS[shape] + len(banks) - 1
-        banks[0][i * 4:i * 4 + 4] = bytes((at & 255, at >> 8, bank, 0))
+        banks[0][512 + i * 4:516 + i * 4] = bytes((at & 255, at >> 8, bank, 0))
         banks[-1] += data
     if len(banks) > VIEW_BANKS:
         raise ValueError(f"the views need {len(banks)} banks, over the {VIEW_BANKS} there are")
     return b"".join(bytes(b) + b"\xff" * (BANK - len(b)) for b in banks)
+
+
+def unpack_view(rom_bank, shape, i):
+    """(horizon + 1, words) of one view. rom_bank: gives a bank as bytes by its number."""
+    first = rom_bank(VIEWS[shape])
+    entry = first[512 + i * 4:515 + i * 4]
+    bank, at = rom_bank(int(entry[2])), (int(entry[0]) | int(entry[1]) << 8) - BANK
+    word = lambda at: int(bank[at]) | int(bank[at + 1]) << 8                        # noqa: E731
+    groups, horizon, out = word(at), word(at + 2), []
+    at += 4
+    for _ in range(groups):
+        flags, at = int(bank[at]), at + 1
+        for k in range(8):
+            known = flags >> k & 1
+            out.append(word(2 * int(bank[at])) if known else word(at))
+            at += 1 if known else 2
+    return horizon, out
 
 
 def main():

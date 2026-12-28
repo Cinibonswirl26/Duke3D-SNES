@@ -9,7 +9,7 @@ N = 64
 Y, X = np.mgrid[0:N, 0:N]
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16 + 1 / 32
 NAMES = ["hull", "concrete", "tile", "louvre", "console", "hatch", "pipes", "brick",
-         "girder", "crate", "tread", "porthole", "swell"]
+         "girder", "crate", "tread", "porthole", "swell", "grate", "arrow", "wave"]
 
 
 def noise(seed, *cells):
@@ -252,6 +252,54 @@ def swell():
     t = Tex(SEA, 0.35)
     t.b += (noise(25, 16, 8, 4) - 0.5) * 0.3 + (np.sin(Y / 1.6 + 2 * np.sin(X / 9)) > 0.8) * 0.2
     return t.done()
+
+
+def cut_out(texels, seen):
+    """See-through pictures: texels are stored plus 1, and 0 is transparent."""
+    return np.where(seen, texels + 1, 0).astype(np.uint8)
+
+
+def grate():
+    """A heavy lattice; the holes are see-through."""
+    t = Tex(STEEL, 0.5)
+    t.b += (noise(26, 16, 8) - 0.5) * 0.2
+    a, b = (X + Y) % 16, (X - Y) % 16
+    bar = (a < 4) | (b < 4)
+    t.b[(a == 0) | (b == 0)] += 0.25
+    t.b[(a == 3) | (b == 3)] -= 0.3
+    frame = (X < 4) | (X > 59) | (Y < 4) | (Y > 59)
+    t.paint(frame, RUST, 0.45)
+    t.b[(X == 0) | (Y == 0)] += 0.25
+    t.b[(X == 63) | (Y == 63)] -= 0.2
+    t.rivets([(1, 1), (1, 61), (61, 1), (61, 61)])
+    return cut_out(t.done(), bar | frame)
+
+
+def arrow():
+    """An enamel sign with an arrow, corners cut."""
+    t = Tex(AMBER, 0.78)
+    t.b += (noise(27, 16, 8) - 0.5) * 0.12
+    edge = np.minimum.reduce([X, 63 - X, Y - 16, 47 - Y])
+    corner = X + Y - 16 < 7, 63 - X + Y - 16 < 7, X + 47 - Y < 7, 63 - X + 47 - Y < 7
+    seen = (edge >= 0) & ~np.logical_or.reduce(corner)
+    t.paint(edge < 3, STEEL, 0.2)
+    shaft = (np.abs(Y - 31.5) < 4) & (X > 10) & (X < 38)
+    head = (X >= 36) & (np.abs(Y - 31.5) < (53 - X) * 0.75)
+    t.paint(shaft | head, STEEL, 0.08)
+    return cut_out(t.done(0.4), seen)
+
+
+def wave():
+    """The station's mark: a round plate with three waves."""
+    d = np.hypot(X - 31.5, Y - 31.5)
+    t = Tex(CERAMIC, 0.8)
+    t.b += (noise(28, 16, 8) - 0.5) * 0.12 + (31.5 - Y) / 260
+    t.paint(d > 26, TEAL, 0.5 + (31.5 - Y) / 90)
+    for k in range(3):
+        w = 21 + k * 10 + 3 * np.sin(X / 5.2 + k)
+        t.paint((np.abs(Y - w) < 2.6) & (d < 23), TEAL, 0.28)
+    t.rivets([(4, 31), (58, 31), (31, 4), (31, 58)])
+    return cut_out(t.done(0.4), d < 31)
 
 
 def build():

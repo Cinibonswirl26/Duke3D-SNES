@@ -1,8 +1,10 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Copy one prepared view from ROM to the draw list. Stands in for the 3D
-; geometry stage, which will write the same list. Views start in bank VIEW_BANK
-; with a directory: 4 bytes per view, address then bank. A view is its length in
-; words, the horizon row plus 1, then the list.
+; Unpack one prepared view from ROM to the draw list. Stands in for the 3D geometry
+; stage, which will write the same list. Every view bank starts with the same 256 words
+; that lists use most. In the first bank, VIEW_BANK, a directory follows: 4 bytes per
+; view, address then bank. A view is the number of groups in it, the horizon row plus 1,
+; then the groups of 8 words: a byte of flags, lowest bit first, then for each word its
+; number among the 256 if its flag is set, or else the word itself.
 .p816
 .include "view.inc"
 .include "draw.inc"
@@ -24,7 +26,7 @@ unpack_view:
   lm r0,(P_VIEW)
   add r0
   add r0
-  iwt r14,#$8000
+  iwt r14,#$8200
   with r14
   add r0
   to r1
@@ -36,10 +38,10 @@ unpack_view:
   getb
   romb
   move r14,r1
-  to r12
-  getb
+  to r11
+  getb                          ; r11 = groups
   inc r14
-  with r12
+  with r11
   getbh
   inc r14
   getb
@@ -47,15 +49,40 @@ unpack_view:
   sms (V_HOR),r0
   inc r14                       ; the horizon is stored as a word
   iwt r1,#LIST
+  iwt r5,#$8000
   iwt r13,#@word
+@group:
+  to r2
+  getb                          ; flags
+  inc r14
+  ibt r12,#8
 @word:
+  with r2
+  lsr
+  bcs @known
   getb
   inc r14
   getbh
   inc r14
+@store:
   stw (r1)
   inc r1
   loop
   inc r1
+  dec r11
+  bne @group
+  nop
   stop
+  nop
+@known:
+  inc r14
+  move r3,r14
+  add r0
+  to r14
+  add r5
+  getb
+  inc r14
+  getbh
+  move r14,r3
+  bra @store
   nop
