@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Every GSU instruction form, in three independent emulators, against hand-worked results."""
+"""Every GSU instruction form, in four emulators, against hand-worked results."""
 import pathlib
 import sys
 import unittest
@@ -11,7 +11,8 @@ import xas  # noqa: E402
 from cases import CASES  # noqa: E402
 
 ROM = ROOT / "build/optest.sfc"
-CORES = ("bsnes-jg", "mesen-s", "mednafen_supafaust")
+# The bsnes core shows no memory to look at; test_draw.py runs it.
+CORES = ("bsnes-jg", "mesen-s", "mednafen_supafaust", "snes9x")
 
 
 def results(core):

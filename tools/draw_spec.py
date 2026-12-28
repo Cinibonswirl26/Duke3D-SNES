@@ -127,7 +127,7 @@ class Picture:
             while n > 0:
                 m = min(until, n)
                 low = ((at + step * np.arange(m)) & 0xFFFF) >> 8
-                self.px[y:y + m, x0 + i] = bank[page | low] - np.uint8(shade)
+                self.px[y:y + m, x0 + i] = bank[(page | low) & 0x7FFF] - np.uint8(shade)
                 y, n, at, until, runs = y + m, n - m, at + step * m - 0x4000, repeat, runs + 1
             self.count["wall_repeats"] += runs - 1
             self.kinds[s >> 8 >= 15, runs - 1] += 1
@@ -152,7 +152,7 @@ class Picture:
                 continue
             v = ((2 * (a - top) + 1) * step & 0xFFFF) >> 1
             at = (v + ((col & 0xFF) << 8) + step * np.arange(b - a)) & 0xFFFF
-            texel = bank[((col | tex) & 0xFF00) | at >> 8]
+            texel = bank[(col | tex) & 0x7F00 | at >> 8]
             seen = texel >= (shade & 0xFF)
             out = self.px[a:b, x0 + i]
             out[seen] = (texel - np.uint8(shade))[seen]

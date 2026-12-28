@@ -1,6 +1,6 @@
 # M3 plan: read the player's levels
 
-Status: **waiting for approval.** Nothing here is built yet.
+Status: **approved**, being built. Results are in `docs/results.md`.
 
 M3 makes the converter that turns level and texture data from a player's own GRP into data the
 engine can draw. It also makes the exact software model that the 3D code of M4 is checked against.

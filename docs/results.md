@@ -3,6 +3,10 @@
 Everything here was measured in emulators. Nothing has run on a real console, so
 speeds are what the emulators' chip timing predicts, not proof.
 
+Since M3 the ROM is a 6 MB file and every on-screen test runs in five emulators: bsnes-jg, Mesen-S,
+Mednafen Supafaust, and the two that players are most likely to use, Snes9x and bsnes. bsnes is slow
+and close kin to bsnes-jg, so it plays a quarter of each test.
+
 ## M0: toolchain
 
 - Every Super FX instruction form gives the hand-worked result in three unrelated
@@ -11,13 +15,13 @@ speeds are what the emulators' chip timing predicts, not proof.
 
 ## M1: display
 
-Pass condition: 0 torn or wrong pixels over 3,600 fields. **Met in three emulators.**
+Pass condition: 0 torn or wrong pixels over 3,600 fields. **Met in five emulators.**
 `tests/emu/test_display.py` compares all 57,344 pixels of every field with a computed picture.
 
 | | Tall, 112x128 | Wide, 128x88 |
 |---|---|---|
-| Wrong fields out of 3,600, each emulator | 0 | 0 |
-| Pictures shown | 1,066 | 993 |
+| Wrong fields out of 3,600 (bsnes: 900), each emulator | 0 | 0 |
+| Pictures shown (Snes9x: 822, 778) | 1,066 | 993 |
 | Fields per picture (drawing time is varied on purpose) | 1-6 | 2-5 |
 | Uploads end by scanline (limit) | 285 (291) | 258 (267) |
 | Uploads while the GSU was running | 534 | 1,119 |
@@ -44,7 +48,7 @@ RAM byte read, which emulators leave out.
 |---|---|---|
 | Views on the test path that differ from the reference by any byte | 0 of 516 | 0 of 516 |
 | Random piece lists that differ | 0 of 150 | 0 of 150 |
-| Wrong fields on screen along the path, in each of three emulators | 0 | 0 |
+| Wrong fields on screen along the path, in each of five emulators | 0 | 0 |
 | Clocks per wall pixel (limit 11.5) | 10.0 | 11.0 |
 | Clocks per wall column, average over the path (limit 400) | 398 | **409** |
 | ... texture does not repeat, near / far wall | 355 / 350 | 366 / 361 |
@@ -61,23 +65,36 @@ forecast until M4.**
 
 The on-screen check compares every pixel, with the hand-held tool, the sight and the status bar.
 
+### Speed in Snes9x
+
+Snes9x does not count GSU clocks. It runs a fixed number of GSU instructions, about 200,000 to
+245,000 a field, whatever they cost on the chip. Measured with loops of one kind of instruction:
+plain ones run 15% slower than in bsnes-jg, RAM reads 1.9 times and multiplies 2.3 times as fast.
+**Whole views of the test path take 5% longer on average than in bsnes-jg with the charge for RAM
+reads** (70 views, wide shape, from 9% shorter to 40% longer). So the speeds on this page roughly
+hold there too. The 3D geometry has a different mix and must be measured again in M4.
+
 ## Changing the window shape while playing
 
 One ROM holds both shapes and Select switches between them. **Pass condition, set for this
 change: every field on screen is a whole picture in one shape, or black for exactly as long as
-the first upload takes; no picture is left out; every press counts once. Met in three
+the first upload takes; no picture is left out; every press counts once. Met in five
 emulators**, with Select pressed at random moments while random other buttons were held. In the
-scene, 113 of the presses came while an earlier change was still under way.
+scene, about 1 in 4 presses came while an earlier change was still under way.
 
 | | Display test | Scene |
 |---|---|---|
-| Shape changes, all emulators together | 568 | 465 |
+| Shape changes, all emulators together | 737 | 656 |
 | Wrong fields | 0 | 0 |
-| Longest time from pressing to the new shape (limit 15 fields) | 12 fields | 9 fields, 0.15 s |
+| Longest time from pressing to the new shape (limit 15 fields) | 15 fields | 9 fields, 0.15 s |
 | Black fields: to tall / to wide | 1 / 2 | 1 / 2 |
 
 - The game looks for Select once per picture, so two presses during the same picture count as one.
   Presses at least 6 fields (0.1 s) apart were never lost in the scene.
+- **Snes9x can miss a press that lasts a single field** (1/60 s). It ends a field one instruction late
+  when a picture upload crosses the end of the picture, and then the buttons of the next field never
+  reach the program. Presses of two fields and more always arrive. This is how the emulator divides
+  time, so the ROM cannot fix it; nobody taps that briefly.
 - Cost: 32 KB of ROM for a second copy of the drawing code and tables, 20 KB of it used. Drawing
   speed did not change.
 - The game starts in the wide shape. It does not remember the choice after power-off; that can

@@ -71,12 +71,11 @@ VRAM_HUDCHR = $4000
 VRAM_HUDMAP = $5C00
 VRAM_OBJ    = $6000
 
-; Layout of the video asset half bank (CPU bank $41). The upper half of that bank
-; is GSU bank $03, the code and tables for WIDE.
-ASSET_BANK  = $41
-ASSET_M7MAP = $0000             ; 16 KB, one byte per map entry
-ASSET_HUDCHR = $4000            ; 4 KB
-ASSET_HUDMAP = $5000            ; 2 KB
-ASSET_PAL   = $5800             ; 512 bytes
-ASSET_OBJ   = $6000             ; 8 KB
+; Layout of the video asset bank
+ASSET_BANK  = $02
+ASSET_M7MAP = $8000             ; 16 KB, one byte per map entry
+ASSET_HUDCHR = $C000            ; 4 KB
+ASSET_HUDMAP = $D000            ; 2 KB
+ASSET_PAL   = $D800             ; 512 bytes
+ASSET_OBJ   = $E000             ; 8 KB
 .endif

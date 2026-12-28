@@ -2,7 +2,7 @@
 B := build
 PY := python3
 CA := ca65 --cpu 65816 -g -I engine/include
-CFG := engine/cfg/gsu2_2m.cfg
+CFG := engine/cfg/engine.cfg
 CORE := $(B)/engine/boot.o $(B)/engine/gsu.o
 
 .PHONY: all rom test unit emu emulators guard clean
@@ -53,7 +53,7 @@ $(B)/display/main.o: tests/rom/display/main.s engine/include/snes.inc engine/inc
 $(B)/display.bin: $(CORE) $(B)/engine/video.o $(B)/display/main.o $(CFG)
 	ld65 -C $(CFG) -o $@ -Ln $(B)/display.lbl -m $(B)/display.map $(filter %.o,$^)
 $(B)/display.sfc: $(B)/display.bin $(B)/tall/pattern.img $(B)/wide/pattern.img $(B)/display/assets.bin tools/mkrom.py
-	$(PY) tools/mkrom.py $< -o $@ --gsu $(B)/tall/pattern.img $(B)/wide/pattern.img --bank $(B)/display/assets.bin
+	$(PY) tools/mkrom.py $< -o $@ --gsu $(B)/tall/pattern.img $(B)/wide/pattern.img --data $(B)/display/assets.bin
 
 # The M2 scene: original art, a prepared camera path, and the real drawing code
 CONTENT := $(wildcard content/original/gen/*.py) tools/tables.py tools/portal.py tools/draw_spec.py tools/vidbank.py
@@ -67,7 +67,7 @@ $(B)/scene.bin: $(CORE) $(B)/engine/video.o $(B)/scene/main.o $(CFG)
 	ld65 -C $(CFG) -o $@ -Ln $(B)/scene.lbl -m $(B)/scene.map $(filter %.o,$^)
 SCENE_BANKS := $(B)/scene/art.bin $(B)/scene/tall.bin $(B)/scene/wide.bin
 $(B)/scene.sfc: $(B)/scene.bin $(B)/tall/draw.img $(B)/wide/draw.img $(SCENE_BANKS) tools/mkrom.py
-	$(PY) tools/mkrom.py $< -o $@ --gsu $(B)/tall/draw.img $(B)/wide/draw.img $(addprefix --bank ,$(SCENE_BANKS))
+	$(PY) tools/mkrom.py $< -o $@ --gsu $(B)/tall/draw.img $(B)/wide/draw.img $(addprefix --data ,$(SCENE_BANKS))
 
 $(B)/%.sfc: $(B)/%.bin tools/mkrom.py
 	$(PY) tools/mkrom.py $< -o $@

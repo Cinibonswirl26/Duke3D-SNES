@@ -2,7 +2,7 @@
 """M2: walls, floors and sprites drawn by the GSU against the reference renderer.
 
   * every view on the camera path, and random piece lists, byte for byte
-  * the same path as a player would see it, on screen, in three emulators, in each
+  * the same path as a player would see it, on screen, in five emulators, in each
     shape and with Select pressed at random moments
   * what a wall pixel and a wall column cost, charging for RAM reads
   * how large an enemy is at a distance
@@ -27,7 +27,8 @@ import statusbar  # noqa: E402
 import tables  # noqa: E402
 
 SHAPES = ("tall", "wide")
-CORES = {"bsnes-jg": 5, "mesen-s": 0, "mednafen_supafaust": 0}     # with the charge for RAM reads
+CORES = {"bsnes-jg": 5, "mesen-s": 0, "mednafen_supafaust": 0, "snes9x": 0, "bsnes": 0}   # charge for RAM reads
+SHORTER = dict(bsnes=4)         # slow, and close kin to bsnes-jg: it plays a quarter of the path
 FIELD = 356746                  # GSU clocks in one NTSC field
 VIEWS = int((ROOT / "build/scene/art.inc").read_text().split("=")[1])
 RANDOM_VIEWS = 150              # for each shape
@@ -42,7 +43,7 @@ class Rom:
         self.data = np.fromfile(self.path, np.uint8)
         if views:
             packed = np.frombuffer(build.pack_views(shape, views), np.uint8)
-            at = (self.first - 0x40) * 0x10000
+            at = self.first * build.BANK
             self.data[at:at + len(packed)] = packed
 
     def save(self, name):
@@ -52,13 +53,13 @@ class Rom:
         return self
 
     def bank(self, n):
-        at = (n - 0x40) * 0x10000
-        return self.data[at:at + 0x10000]
+        """32 KB of ROM. The GSU sees them at $8000, so an address counts modulo 32 KB."""
+        return self.data[n * build.BANK:(n + 1) * build.BANK]
 
     def view(self, i):
         """(horizon row, piece list) as stored in the ROM."""
         at = self.bank(self.first)[i * 4:i * 4 + 3]
-        words = self.bank(int(at[2]))[int(at[0]) | int(at[1]) << 8:]
+        words = self.bank(int(at[2]))[(int(at[0]) | int(at[1]) << 8) - 0x8000:]
         n, horizon = words[:4].view("<u2")
         return int(horizon) - 1, [int(w) for w in words[4:4 + 2 * int(n)].view("<u2")]
 
@@ -353,6 +354,11 @@ def screen(shape, core, cost, count):
     return out
 
 
+def played(core):
+    """How many views of the path a core shows on screen, after the first one."""
+    return (VIEWS - 1) // SHORTER.get(core, 1)
+
+
 class Draw(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -369,7 +375,7 @@ class Draw(unittest.TestCase):
             jobs[s, "enemy"] = (enemy_size, s, 8)
         for s in (*SHAPES, "both"):
             for core, cost in CORES.items():
-                jobs[s, core] = (screen, s, core, cost, VIEWS - 1)
+                jobs[s, core] = (screen, s, core, cost, played(core))
         cls.got = dict(zip(jobs, emu.parallel(list(jobs.values()), timeout=600)))
 
     def each(self, test):
@@ -393,13 +399,13 @@ class Draw(unittest.TestCase):
         print(shape, core, r, file=sys.stderr)
         self.assertEqual((r.get("error"), r.get("first_wrong")), (None, []))
         self.assertIn(r["bus"], (None, (0, 0)))
-        self.assertEqual(r["views"], VIEWS - 1)
+        self.assertEqual(r["views"], played(core))
         return r
 
-    def test_screen_in_three_emulators(self):
+    def test_screen_in_every_emulator(self):
         def test(s, got):
             for core in CORES:                  # 20 pictures a second, no more and no less
-                self.assertEqual(self.check_screen(s, core)["gaps"], {3: VIEWS - 1})
+                self.assertEqual(self.check_screen(s, core)["gaps"], {3: played(core)})
         self.each(test)
 
     def test_changing_shape_on_the_way(self):
@@ -407,8 +413,8 @@ class Draw(unittest.TestCase):
             with self.subTest(core=core):
                 r = self.check_screen("both", core)
                 self.assertEqual(r["changes"], r["presses"])
-                self.assertGreater(r["changes"], 60)
-                self.assertGreater(r["during"], 20)             # pressed again during a change
+                self.assertGreater(r["changes"], played(core) // 8)
+                self.assertGreater(r["during"], played(core) // 25)     # pressed again during a change
                 self.assertLessEqual(r["slowest"], 15)          # a quarter of a second
                 self.assertLessEqual(set(r["gaps"]), {3, 5})    # changing to wide costs two fields
 

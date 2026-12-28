@@ -18,10 +18,22 @@ import picture  # noqa: E402
 
 FIELDS = int(os.environ.get("SLIPWAY_FIELDS", 3600))
 ROM = ROOT / "build/display.sfc"
-# bsnes-jg with strict and stock memory timing, then two unrelated emulators.
-RUNS = [("bsnes-jg", 5), ("bsnes-jg", 0), ("mesen-s", 0), ("mednafen_supafaust", 0)]
+# bsnes-jg with strict and stock memory timing, two unrelated emulators, and what players use.
+RUNS = [("bsnes-jg", 5), ("bsnes-jg", 0), ("mesen-s", 0), ("mednafen_supafaust", 0), ("snes9x", 0), ("bsnes", 0)]
 # Frames per field, just under what this ROM reaches: a driver that wastes time fails.
 RATE = dict(tall=0.29, wide=0.27, both=0.27)
+# Snes9x charges the GSU per instruction, not per clock, so the waiting loops of this
+# ROM take longer there. (Drawing does not: docs/results.md.)
+SLOWER = dict(snes9x=0.77)
+SHORTER = dict(bsnes=4)         # slow, and close kin to bsnes-jg: a quarter of the fields
+
+
+def rate(core, shape):
+    return RATE[shape] * SLOWER.get(core, 1)
+
+
+def length(core):
+    return FIELDS // SHORTER.get(core, 1)
 
 
 def start(core, ram_cost, tall):
@@ -84,7 +96,7 @@ def watch(shape_name, fields, ram_cost, core="bsnes-jg"):
     gaps = np.diff(changes)
     return dict(bad_fields=bad, first_bad=first_bad, frames=frame, outside=bool(outside),
                 gaps={int(g): int(n) for g, n in zip(*np.unique(gaps, return_counts=True))},
-                blank_end=word("blank_end"), loans=word("loans"),
+                blank_end=word("blank_end"), loans=word("loans"), fields=fields,
                 bus=(m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else None)
 
 
@@ -123,15 +135,15 @@ def switch(fields, ram_cost, core):
         elif not np.array_equal(got, picture.field(shapes[wide], frame, sprites)):
             wrong.append((i, frame, "wide" if wide else "tall"))
     return dict(wrong=len(wrong), first_wrong=wrong[:3], presses=presses.count, changes=changes,
-                slowest=max(waits, default=0), frames=frame,
+                slowest=max(waits, default=0), frames=frame, fields=fields,
                 bus=(m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else None)
 
 
 class Display(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        jobs = [(watch, s, FIELDS, cost, core) for s in ("tall", "wide") for core, cost in RUNS]
-        both = [(switch, FIELDS, cost, core) for core, cost in RUNS]
+        jobs = [(watch, s, length(core), cost, core) for s in ("tall", "wide") for core, cost in RUNS]
+        both = [(switch, length(core), cost, core) for core, cost in RUNS]
         out = emu.parallel(jobs + both, timeout=900)
         cls.got = {j[1:]: r for j, r in zip(jobs, out)}
         cls.switched = {j[1:]: r for j, r in zip(both, out[len(jobs):])}
@@ -144,12 +156,12 @@ class Display(unittest.TestCase):
             with self.subTest(shape=shape, core=core, ram_read_cost=cost):
                 self.assertNotIn("error", r)
                 if r[needs] is not None:
-                    test(picture.Shape(shape == "wide"), r)
+                    test(picture.Shape(shape == "wide"), r, core)
 
     def test_no_wrong_or_torn_pixels(self):
-        def test(shape, r):
+        def test(shape, r, core):
             self.assertEqual((r["bad_fields"], r["first_bad"], r["outside"]), (0, None, False))
-            self.assertGreater(r["frames"], FIELDS * RATE["wide" if shape.wide else "tall"])
+            self.assertGreater(r["frames"], r["fields"] * rate(core, "wide" if shape.wide else "tall"))
         self.check(test)
 
     def test_changing_shape_at_any_moment(self):
@@ -159,22 +171,22 @@ class Display(unittest.TestCase):
                 self.assertEqual((r["wrong"], r["first_wrong"]), (0, []))
                 self.assertIn(r["bus"], (None, (0, 0)))
                 self.assertEqual(r["changes"], r["presses"])
-                self.assertGreater(r["frames"], FIELDS * RATE["both"])
-                self.assertGreater(r["changes"], FIELDS // 60)
+                self.assertGreater(r["frames"], r["fields"] * rate(core, "both"))
+                self.assertGreater(r["changes"], r["fields"] // 60)
                 self.assertLessEqual(r["slowest"], 15)          # a quarter of a second
 
     def test_drawing_time_really_varied(self):
-        self.check(lambda shape, r: self.assertGreaterEqual(len(r["gaps"]), 3))
+        self.check(lambda shape, r, core: self.assertGreaterEqual(len(r["gaps"]), 3))
 
     def test_bus_was_borrowed_from_a_running_gsu(self):
-        self.check(lambda shape, r: self.assertGreater(r["loans"], FIELDS // 20), "loans")
+        self.check(lambda shape, r, core: self.assertGreater(r["loans"], r["fields"] // 20), "loans")
 
     def test_no_bus_violations(self):
-        self.check(lambda shape, r: self.assertEqual(r["bus"], (0, 0)), "bus")
+        self.check(lambda shape, r, core: self.assertEqual(r["bus"], (0, 0)), "bus")
 
     def test_uploads_finish_before_the_display_restarts(self):
         # The TOP interrupt fires two lines above the window, in the next field.
-        self.check(lambda shape, r: self.assertLessEqual(r["blank_end"], 262 + shape.top - 4),
+        self.check(lambda shape, r, core: self.assertLessEqual(r["blank_end"], 262 + shape.top - 4),
                    "blank_end")
 
 

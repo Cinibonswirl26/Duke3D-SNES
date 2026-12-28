@@ -63,7 +63,7 @@ The player switches between them at any time with Select.
 engine/cpu/*.s       boot, irq, gsujobs, tick, player, weapons, sectors, actors, script, hud, menu, save
 engine/gsu/*.gsu     walk, setup, walls, floors, sprites, collide
 engine/spc/driver.spc
-engine/cfg/gsu2_2m.cfg, engine/include/abi.inc
+engine/cfg/engine.cfg, engine/include/abi.inc
 tools/xas/           small GSU + SPC700 assembler front end for ca65 (ca65 supports neither chip)
 tools/guard/         blocks GRPs, ROMs and extracted data from commits
 converter/cmd/slipway/, converter/internal/{grp,art,mapv7,palette,con,voc,midi,cells,pvs,bytecode,brr,seq,link,spec}/
@@ -126,7 +126,7 @@ Speed limits below charge 5 extra cycles per GSU RAM byte read, because emulator
 - Measured level sizes exceed the planning guess of 400 sectors, 2,400 walls and 550 sprites; see `docs/results.md`.
 - The SPC700 half of `xas` moves from M0 to the first milestone that needs sound (M6).
 - The second emulator is a cached libretro build of Mesen-S, with Mednafen as a third, instead of MesenCE built from source.
-- M1 is checked in all three emulators, not just one.
+- M1 is checked in five emulators, not just one.
 - Both window shapes stay, and the player switches in game. Each later speed limit applies to both.
 - The ROM limit is the largest size sold during the console's life, 6 MB, instead of 2 MB. The GSU
   can still read only 2 MB. The game must run in Snes9x and bsnes. Both show 2 MB more to the CPU,

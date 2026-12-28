@@ -22,7 +22,7 @@
   .byte "SLIPWAY ENGINE TEST  " ; $FFC0, 21 bytes
   .byte $20                     ; $FFD5 LoROM map, slow
   .byte $15                     ; $FFD6 Super FX + RAM + battery
-  .byte $0B                     ; $FFD7 2 MB
+  .byte $0D                     ; $FFD7 6 MB, given as the next power of two
   .byte $00                     ; $FFD8 RAM size is given at $FFBD
   .byte $01                     ; $FFD9 NTSC
   .byte $33                     ; $FFDA extended header present

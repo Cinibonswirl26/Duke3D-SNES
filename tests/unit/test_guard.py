@@ -44,6 +44,13 @@ def zipped(name, data):
     return f.getvalue()
 
 
+def make_rom():
+    engine = bytearray(65536)
+    for at, value in (mkrom.MAP_MODE, mkrom.SIZE_CODE):
+        engine[at] = value
+    return mkrom.build(engine)
+
+
 SAMPLES = {
     "grp": make_grp([("A.DAT", noise(600))]),
     "map": make_map(),
@@ -52,8 +59,8 @@ SAMPLES = {
     "voc": b"Creative Voice File\x1a" + noise(40),
     "midi": b"MThd" + struct.pack(">IHHH", 6, 1, 1, 96) + noise(20),
     "anm": b"LPF " + bytes(12) + b"ANIM" + noise(20),
-    "rom": mkrom.build(bytes(65536)),
-    "rom with copier header": bytes(512) + mkrom.build(bytes(65536)),
+    "rom": make_rom(),
+    "rom with copier header": bytes(512) + make_rom(),
     "rar": b"Rar!\x1a\x07\x01\x00" + noise(20),
     "7z": b"7z\xbc\xaf\x27\x1c" + noise(20),
     "exe": b"MZ" + noise(60),

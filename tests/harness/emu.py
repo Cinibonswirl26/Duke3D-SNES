@@ -76,7 +76,13 @@ class _GameInfo(C.Structure):
     _fields_ = [("path", C.c_char_p), ("data", C.c_void_p), ("size", C.c_size_t), ("meta", C.c_char_p)]
 
 
+class _Variable(C.Structure):
+    _fields_ = [("key", C.c_char_p), ("value", C.c_char_p)]
+
+
 class Libretro:
+    OPTIONS = {b"bsnes_video_gamma": b"100"}    # its default changes every colour
+
     def __init__(self, rom, core):
         self.name = core
         self.lib = lib = C.CDLL(str(EXT / f"cores/{core}_libretro.so"))
@@ -102,6 +108,7 @@ class Libretro:
         lib.retro_load_game.restype = C.c_bool
         if not lib.retro_load_game(C.byref(info)):
             raise RuntimeError(f"{core} could not load the ROM")
+        lib.retro_get_system_av_info(C.create_string_buffer(256))     # some cores set up their picture here
         lib.retro_get_memory_data.restype = C.c_void_p
         lib.retro_get_memory_size.restype = C.c_size_t
         self.wram, self.cart = self._mem(2), self._mem(0)     # either may be None
@@ -121,6 +128,10 @@ class Libretro:
         if cmd == 3:
             C.cast(data, C.POINTER(C.c_bool))[0] = True
             return True
+        if cmd == 15:
+            var = C.cast(data, C.POINTER(_Variable))[0]
+            var.value = self.OPTIONS.get(var.key)
+            return var.value is not None
         return False
 
     def _video(self, data, w, h, pitch):
@@ -177,12 +188,17 @@ class Presses:
     other buttons, which must make no difference. Call field() before every field.
 
     A program that looks for presses once per picture cannot tell two of them apart
-    if both fall between two looks, so `least` must be longer than a picture takes."""
+    if both fall between two looks, so `least` must be longer than a picture takes.
+
+    Snes9x ends a field one instruction late if a long DMA crosses the end of the
+    picture, and then never shows the program the buttons of the next field. So there
+    a press, and the pause after it, must last two fields."""
 
     OTHERS = sorted(set(BUTTONS) - {"Select"})
 
     def __init__(self, machine, seed, least, most):
         self.m, self.rng, self.least, self.most = machine, random.Random(seed), least, most
+        self.shortest = 2 if getattr(machine, "name", None) == "snes9x" else 1
         self.count, self.next, self.held, self.others = 0, self.rng.randint(least, most), 0, []
 
     def field(self, last=False):
@@ -193,7 +209,7 @@ class Presses:
         press = self.next <= 0 and not last
         if press:
             self.count += 1
-            self.held = self.rng.randint(1, min(7, self.least - 1))
+            self.held = self.rng.randint(self.shortest, min(7, self.least - self.shortest))
             self.next = self.rng.randint(self.least, self.most)
         self.m.pad(*self.others, *["Select"][:self.held])
         self.held = max(0, self.held - 1)

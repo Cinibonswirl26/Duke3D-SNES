@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Generate the data banks of the M2 scene ROM.
 
-    build.py art -o art.bin                      banks $41-$47, and art.inc with the
+    build.py art -o art.bin                      banks $02-$0F, and art.inc with the
                                                  number of views
-    build.py {tall,wide} --art art.bin -o v.bin  the 12 banks of views for that shape
+    build.py {tall,wide} --art art.bin -o v.bin  the 24 banks of views for that shape
 
-Bank $41 video assets in the lower half (the upper half is GSU code), $42-$43 wall
-textures, $44-$45 creatures, $48-$53 views for TALL, $54-$5F views for WIDE.
+Banks are 32 KB. $02 video assets ($03 is GSU code), $04-$07 wall textures, $08-$0B
+creatures, $10-$27 views for TALL, $28-$3F views for WIDE.
 """
 import argparse
 import pathlib
@@ -28,13 +28,13 @@ import tables  # noqa: E402
 import textures  # noqa: E402
 import vidbank  # noqa: E402
 
-BANK = 0x10000
-VIDEO, TEXTURES, CREATURES = 0x41, 0x42, 0x44
-VIEWS, VIEW_BANKS = dict(tall=0x48, wide=0x54), 12      # the same numbers as in unpack.gsu
+BANK = 0x8000                   # each is seen at $8000-$FFFF
+VIDEO, TEXTURES, CREATURES = 0x02, 0x04, 0x08
+VIEWS, VIEW_BANKS = dict(tall=0x10, wide=0x28), 24      # the same numbers as in unpack.gsu
 
 
 def word(first_bank, slot):
-    return (slot & 15) << 12 | (first_bank + (slot >> 4))
+    return (8 | slot & 7) << 12 | first_bank + (slot >> 3)
 
 
 def by_columns(pictures):
@@ -44,7 +44,7 @@ def by_columns(pictures):
 
 
 def art_banks():
-    """Banks $41 to $47: everything that does not depend on the window shape. Takes a while."""
+    """Banks $02 to $0F: everything that does not depend on the window shape. Takes a while."""
     gun, gun_colours = driver.build()
     cross, cross_colours = driver.crosshair()
     sheet = np.zeros((128, 128), np.uint8)
@@ -99,7 +99,7 @@ def pack_views(shape, views):
             raise ValueError(f"view {i} has {len(words)} words, over the 4 KB list")
         if len(banks[-1]) + len(data) > BANK:
             banks.append(bytearray())
-        at, bank = len(banks[-1]), VIEWS[shape] + len(banks) - 1
+        at, bank = BANK + len(banks[-1]), VIEWS[shape] + len(banks) - 1
         banks[0][i * 4:i * 4 + 4] = bytes((at & 255, at >> 8, bank, 0))
         banks[-1] += data
     if len(banks) > VIEW_BANKS:

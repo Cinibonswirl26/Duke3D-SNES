@@ -7,9 +7,9 @@
 .include "view.inc"
 .include "draw.inc"
 .ifdef WIDE                     ; the same numbers as in content/original/gen/build.py
-VIEW_BANK = $54
+VIEW_BANK = $28
 .else
-VIEW_BANK = $48
+VIEW_BANK = $10
 .endif
 .export unpack_view
 
@@ -23,7 +23,9 @@ unpack_view:
   cache
   lm r0,(P_VIEW)
   add r0
-  to r14
+  add r0
+  iwt r14,#$8000
+  with r14
   add r0
   to r1
   getb

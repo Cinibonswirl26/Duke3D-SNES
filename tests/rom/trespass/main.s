@@ -44,13 +44,13 @@ main:
   inc stage
   ldx #ROM_READS
 @rom:
-  lda f:$408001
+  lda f:$028001
   sta rom_byte
   dex
   bne @rom
   ldx #TOP_READS
 @top:
-  lda f:$41FFE1
+  lda f:$02FFE1
   sta rom_byte
   dex
   bne @top

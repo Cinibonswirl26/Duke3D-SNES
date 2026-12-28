@@ -22,8 +22,9 @@ make -s -j"$JOBS" DISABLE_MODULE=1 ENABLE_STATIC=1 USE_VENDORED_SAMPLERATE=1 \
 c++ -std=c++11 -O2 -fPIC -shared -Isrc "$HERE/shim.cpp" -Wl,--whole-archive objs/libbsnes.a \
   -Wl,--no-whole-archive -o "$EXT/libslipbsnes.so" -lm
 
-# Independent second opinions. Nightly builds change, so these are cached, not pinned.
-for c in mesen-s mednafen_supafaust; do
+# Independent second opinions, and what players use: Snes9x and bsnes. Nightly builds
+# change, so these are cached, not pinned.
+for c in mesen-s mednafen_supafaust snes9x bsnes; do
   [ -f "$EXT/cores/${c}_libretro.so" ] && continue
   curl -fsSL -m 120 -o "$EXT/$c.zip" \
     "https://buildbot.libretro.com/nightly/linux/x86_64/latest/${c}_libretro.so.zip"
