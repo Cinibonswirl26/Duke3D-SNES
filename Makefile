@@ -8,7 +8,7 @@ CORE := $(B)/engine/boot.o $(B)/engine/gsu.o
 .PHONY: all rom test unit emu emulators guard clean
 .SECONDARY:
 all: rom
-rom: $(B)/optest.sfc
+rom: $(B)/optest.sfc $(B)/display_tall.sfc $(B)/display_wide.sfc
 
 emulators:
 	tests/harness/setup.sh
@@ -27,16 +27,29 @@ $(B)/optest/main.o: tests/rom/optest/main.s engine/include/snes.inc | $(B)/optes
 $(B)/optest.bin: $(CORE) $(B)/optest/main.o $(B)/optest/optable.o $(B)/optest/optest.gsu.o $(CFG)
 	ld65 -C $(CFG) -o $@ -Ln $(B)/optest.lbl -m $(B)/optest.map $(filter %.o,$^)
 
+# The engine is built once per window shape
+$(B)/display/assets_tall.bin $(B)/display/assets_wide.bin &: tests/rom/display/picture.py tools/vidbank.py | $(B)/display
+	$(PY) tests/rom/display/picture.py $(B)/display
+S := tall
+F :=
+include mk/shape.mk
+S := wide
+F := -D WIDE
+include mk/shape.mk
+
 $(B)/%.sfc: $(B)/%.bin tools/mkrom.py
 	$(PY) tools/mkrom.py $< -o $@
 
-$(B)/engine $(B)/optest:
+$(B)/engine $(B)/optest $(B)/display $(B)/tall $(B)/wide:
 	mkdir -p $@
 
 unit:
 	$(PY) -m unittest discover -s tests/unit -p 'test_*.py'
-emu: rom
-	$(PY) -m unittest discover -s tests/emu -p 'test_*.py'
+EMU_TESTS := $(basename $(notdir $(wildcard tests/emu/test_*.py)))
+.PHONY: $(EMU_TESTS)
+$(EMU_TESTS): rom
+	$(PY) tests/emu/$@.py
+emu: $(EMU_TESTS)
 test: unit emu guard
 guard:
 	$(PY) tools/guard/guard.py

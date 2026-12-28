@@ -52,6 +52,7 @@ int slip_load(const uint8_t* data, unsigned size, const char* db) {
   Bsnes::setLogCallback(nullptr, logText);
   Bsnes::setAudioSpec({48000.0, 1600, 0, abuf, nullptr, audio});
   Bsnes::setVideoSpec({vbuf, nullptr, video});
+  Bsnes::setVideoColourParams(100, 100, 100);   // plain colours, so tests can read them back
   if (!Bsnes::load()) return 0;
   Bsnes::power();
   Bsnes::setInputSpec({0, Bsnes::Input::Device::Gamepad, nullptr, pad});

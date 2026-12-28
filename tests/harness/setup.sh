@@ -18,7 +18,7 @@ if ! git diff | cmp -s - "$HERE/bsnes-jg-2.1.3.patch"; then
   git checkout -q -- src && git apply "$HERE/bsnes-jg-2.1.3.patch"
 fi
 make -s -j"$JOBS" DISABLE_MODULE=1 ENABLE_STATIC=1 USE_VENDORED_SAMPLERATE=1 \
-  CXXFLAGS='-O2 -fPIC -w' CFLAGS='-O2 -fPIC -w' >/dev/null
+  CXXFLAGS='-O3 -fPIC -w' CFLAGS='-O3 -fPIC -w' >/dev/null
 c++ -std=c++11 -O2 -fPIC -shared -Isrc "$HERE/shim.cpp" -Wl,--whole-archive objs/libbsnes.a \
   -Wl,--no-whole-archive -o "$EXT/libslipbsnes.so" -lm
 

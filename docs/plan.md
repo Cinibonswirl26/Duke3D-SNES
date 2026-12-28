@@ -123,3 +123,4 @@ Speed limits below charge 5 extra cycles per GSU RAM byte read, because emulator
 - Measured level sizes exceed the planning guess of 400 sectors, 2,400 walls and 550 sprites; see `docs/results.md`.
 - The SPC700 half of `xas` moves from M0 to the first milestone that needs sound (M6).
 - The second emulator is a cached libretro build of Mesen-S, with Mednafen as a third, instead of MesenCE built from source.
+- M1 is checked in all three emulators, not just one.

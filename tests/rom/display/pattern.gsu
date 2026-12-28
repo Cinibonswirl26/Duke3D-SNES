@@ -1,0 +1,51 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Fill the window with byte = y XOR c[x]. Every frame uses different c[], so a
+; picture made of two frames cannot pass the host's check.
+.p816
+.include "view.inc"
+.export pattern_job
+.segment "GSU"
+.align 16
+pattern_job:
+  ibt r0,#0
+  ramb
+  cache
+  lm r1,(GSU_PARAM+256)         ; picture address
+  lm r7,(GSU_PARAM+258)         ; delay per column, to vary the drawing time
+  iwt r5,#GSU_PARAM
+  iwt r2,#VIEW_W
+  iwt r8,#STEP_Y
+column:
+  to r6
+  ldw (r5)
+  inc r5
+  inc r5
+  move r3,r1
+  ibt r4,#0
+  iwt r12,#VIEW_H
+  iwt r13,#pixel
+pixel:
+  from r4
+  xor r6
+  stb (r3)
+  with r3
+  add r8
+  loop
+  inc r4
+  move r12,r7
+  iwt r13,#wait
+wait:
+  loop
+  nop
+.if STEP_X = 1
+  inc r1
+.else
+  iwt r0,#STEP_X
+  with r1
+  add r0
+.endif
+  dec r2
+  bne column
+  nop
+  stop
+  nop
