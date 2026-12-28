@@ -1,6 +1,7 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ; Fly along a prepared path through an original scene. Every view is a piece list
-; in ROM, so this measures drawing without 3D geometry.
+; in ROM, so this measures drawing without 3D geometry. Select changes the window
+; shape; the walk goes on from the same place.
 ;
 ; With `measure` set by the test harness, each GSU job starts in a fresh field
 ; with no upload pending, so its cost can be read from the emulator.
@@ -8,9 +9,10 @@
 .smart
 .include "snes.inc"
 .include "view.inc"
-.include "scene.inc"
-.import gsu_start, gsu_wait, video_init, unpack_view, draw_view, oam_buf
-.importzp fields, frame_ready, front_fb
+.include "jobs.inc"
+.include "art.inc"
+.import gsu_start, gsu_wait, video_init, shape_poll, shape_show, oam_buf
+.importzp fields, frame_ready, front_fb, draw_shape, view_top, hud_top
 .export main, field_hook
 .exportzp view_no, measure, shown, gun_x
 
@@ -32,10 +34,11 @@ main:
   .i16
   lda #FB0
   sta back_fb
-  jsl field_hook
+  lda #SHAPE_DEFAULT
+  sta draw_shape
   jsl video_init
-@settle:                        ; lets the test harness set view_no and measure
-  lda fields
+@settle:                        ; lets the test harness set view_no and measure, and
+  lda fields                    ; press Select before the first picture
   cmp #2
   bcc @settle
 
@@ -43,15 +46,16 @@ next_view:
   lda fields
   sta started
   jsr fresh_field
+  jsl shape_poll
   lda view_no
   sta f:$700000+GSU_PARAM
   lda back_fb
   sta f:$700000+GSU_PARAM+2
-  lda #.loword(unpack_view)
+  lda #JOB_UNPACK
   jsl gsu_start
   jsl gsu_wait
   jsr fresh_field
-  lda #.loword(draw_view)
+  lda #JOB_DRAW
   jsl gsu_start
   jsl gsu_wait
 @shown:
@@ -63,6 +67,7 @@ next_view:
   sbc started
   cmp #PACE
   bcc @pace
+  jsl shape_show
   lda back_fb
   sta front_fb
   eor #(FB0 ^ FB1)
@@ -112,7 +117,9 @@ field_hook:
   lda f:sway,x                  ; this code runs with data bank 0
   and #$00FF
   clc
-  adc #HUD_TOP-60
+  adc hud_top
+  sec
+  sbc #60
   sta gun_y
 
   ldy #0
@@ -157,7 +164,14 @@ field_hook:
   inx
   cpx #16
   bne @tile
-  lda #((VIEW_TOP+VIEW_LINES/2-9) << 8) | 120
+  lda view_top                  ; the sight, in the middle of the window
+  clc
+  adc hud_top
+  lsr
+  sec
+  sbc #9
+  xba
+  ora #120
   sta oam_buf,y
   lda #$3A08
   sta oam_buf+2,y

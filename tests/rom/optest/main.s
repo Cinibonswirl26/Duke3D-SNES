@@ -7,7 +7,8 @@
 .smart
 .include "snes.inc"
 .import gsu_start, case_table, ram_init
-.importzp gsu_mode, gsu_scmr
+.importzp gsu_mode, gsu_scmr, gsu_bank
+.import __GSU_LOAD__
 .import case_count : absolute
 .export main, irq_entry
 
@@ -26,6 +27,12 @@ main:
   .i16
   lda #$0003                    ; 8 bits per pixel, 128 lines
   sta gsu_mode
+  sep #$20
+  .a8
+  lda #^__GSU_LOAD__
+  sta gsu_bank
+  rep #$20
+  .a16
   stz index
   stz src
   stz dst

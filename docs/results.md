@@ -21,9 +21,15 @@ Pass condition: 0 torn or wrong pixels over 3,600 fields. **Met in three emulato
 | Fields per picture (drawing time is varied on purpose) | 1-6 | 2-5 |
 | Uploads end by scanline (limit) | 285 (291) | 258 (267) |
 | Uploads while the GSU was running | 534 | 1,119 |
-| Illegal bus accesses (bsnes-jg only) | 0 | 0 |
+| Illegal bus accesses (bsnes-jg only, see below) | 0 | 0 |
 
 Wide needs two blanking periods per picture, so it can never exceed 30 pictures a second.
+
+**Correction.** When M1 and M2 were first reported, the count of illegal bus accesses missed
+every read by the CPU: the emulator took a shortcut past the check, and only writes were seen.
+That is fixed. `tests/emu/test_harness.py` now runs a ROM that breaks the rules 175 times and
+expects a count of exactly 175 (the old check found 25). The results above and below were then
+measured again and are still 0.
 
 ## M2: walls, floors and enemies
 
@@ -53,6 +59,52 @@ forecast until M4.**
 
 The on-screen check leaves out the areas behind the hand-held tool and the sight; hardware
 sprites are checked by the M1 test.
+
+## Changing the window shape while playing
+
+One ROM holds both shapes and Select switches between them. **Pass condition, set for this
+change: every field on screen is a whole picture in one shape, or black for exactly as long as
+the first upload takes; no picture is left out; every press counts once. Met in three
+emulators**, with Select pressed at random moments, also while the GSU was drawing and while a
+picture was being uploaded.
+
+| | Display test | Scene |
+|---|---|---|
+| Shape changes, all emulators together | 544 | 183 |
+| Wrong fields | 0 | 0 |
+| Longest time from pressing to the new shape (limit 15 fields) | 12 fields | 9 fields, 0.15 s |
+| Black fields: to tall / to wide | 1 / 2 | 1 / 2 |
+
+- Cost: 32 KB of ROM for a second copy of the drawing code and tables, 20 KB of it used. Drawing
+  speed did not change.
+- The game starts in the wide shape. It does not remember the choice after power-off; that can
+  come with saved games.
+- **Both shapes must stay inside the speed limits in every later milestone.**
+- The test emulator now empties the GSU code cache only when the documentation says so. The
+  stock one also does it on every change of program bank, which hid a missing flush.
+
+## How large the ROM can be
+
+The largest cartridges sold for the console held 48 Mbit, 6 MB: Tales of Phantasia (1995) and
+Star Ocean (1996). The largest Super FX games held 2 MB. Nintendo's manual (Book II, 2-3-1 to
+2-3-4) gives a Super FX cartridge 2 MB that the CPU and the GSU share, and a separate area of up
+to 6 MB that **only the CPU can read**. No game used that area.
+
+So a 6 MB cartridge is 2 MB for everything the GSU reads (its code, wall textures, enemies, the
+parts of a level it works on) plus 4 MB for the CPU: sound, music, speech, weapon sprites, menus.
+
+What emulators make of the area beyond 2 MB, tested with marked ROMs:
+
+| Emulator core | 4 MB file | 6 MB file |
+|---|---|---|
+| Mednafen Supafaust | all of it, at `$80-$DF` | all of it, at `$80-$FF` |
+| Snes9x (current) | all of it, at `$C0-$FF` | the first 4 MB |
+| Snes9x 2005, Mesen-S | first 2 MB only | first 2 MB only |
+| Snes9x 2010 | first 2 MB only | does not load |
+| bsnes-jg, bsnes-mercury | first 2 MB only | 0-2 and 4-6 MB, and banks `$40-$5F` move |
+
+No emulator behaves exactly as the manual describes, and nobody appears to have measured a real
+chip.
 
 ## First level statistics
 

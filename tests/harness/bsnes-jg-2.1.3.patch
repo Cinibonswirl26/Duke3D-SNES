@@ -1,8 +1,8 @@
 diff --git a/src/coprocessor/superfx.cpp b/src/coprocessor/superfx.cpp
-index 309f75a..6f2adcf 100644
+index 309f75a..880cd8e 100644
 --- a/src/coprocessor/superfx.cpp
 +++ b/src/coprocessor/superfx.cpp
-@@ -25,6 +25,19 @@
+@@ -25,6 +25,20 @@
  
  #include "superfx.hpp"
  
@@ -10,6 +10,7 @@ index 309f75a..6f2adcf 100644
 +extern "C" {
 +  unsigned slip_ram_read_cost = 0;       // extra GSU clocks per Game Pak RAM data byte read
 +  unsigned slip_strict_bus = 1;          // 1 = CPU writes to RAM owned by the GSU are dropped
++  unsigned slip_strict_cache = 1;        // 1 = as documented: writing GO=0 empties the code cache, writing PBR does not
 +  unsigned long long slip_gsu_clocks = 0;    // clocks spent with GO=1
 +  unsigned long long slip_ram_reads = 0;     // Game Pak RAM data bytes read by the GSU
 +  unsigned long long slip_bus_rom = 0;       // CPU ROM reads while GSU owns ROM (non-vector)
@@ -22,7 +23,16 @@ index 309f75a..6f2adcf 100644
  namespace SuperFamicom {
  
  static const uint8_t vector[16] = {
-@@ -48,6 +61,7 @@ unsigned SuperFX::CPUROM::size() const {
+@@ -39,7 +53,7 @@ bool SuperFX::synchronizing() const {
+ }
+ 
+ uint8_t* SuperFX::CPUROM::data() {
+-  return superfx.rom.data();
++  return nullptr;       // no shortcut pointer: every CPU access must reach the check in read()
+ }
+ 
+ unsigned SuperFX::CPUROM::size() const {
+@@ -48,6 +62,7 @@ unsigned SuperFX::CPUROM::size() const {
  
  uint8_t SuperFX::CPUROM::read(unsigned addr, uint8_t data) {
    if(superfx.regs.sfr.flag.g && superfx.regs.scmr.ron) {
@@ -30,7 +40,16 @@ index 309f75a..6f2adcf 100644
      return vector[addr & 15];
    }
    return superfx.rom.read(addr, data);
-@@ -66,11 +80,18 @@ unsigned SuperFX::CPURAM::size() const {
+@@ -58,7 +73,7 @@ void SuperFX::CPUROM::write(unsigned addr, uint8_t data) {
+ }
+ 
+ uint8_t* SuperFX::CPURAM::data() {
+-  return superfx.ram.data();
++  return nullptr;       // no shortcut pointer: every CPU access must reach the check in read()
+ }
+ 
+ unsigned SuperFX::CPURAM::size() const {
+@@ -66,11 +81,18 @@ unsigned SuperFX::CPURAM::size() const {
  }
  
  uint8_t SuperFX::CPURAM::read(unsigned addr, uint8_t data) {
@@ -50,7 +69,7 @@ index 309f75a..6f2adcf 100644
    superfx.ram.write(addr, data);
  }
  
-@@ -351,7 +372,7 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
+@@ -351,7 +373,7 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
      }
      if(n == 14) updateROMBuffer();
  
@@ -59,7 +78,25 @@ index 309f75a..6f2adcf 100644
      return;
    }
  
-@@ -397,6 +418,7 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
+@@ -359,7 +381,7 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
+   case 0x3030: {
+     bool g = regs.sfr.flag.g;
+     regs.sfr.data = (regs.sfr.data & 0x9f00) | (data & 0x7e);
+-    if(g == 1 && regs.sfr.flag.g == 0) {
++    if((g == 1 || slip_strict_cache) && regs.sfr.flag.g == 0) {
+       regs.cbr = 0x0000;
+       flushCache();
+     }
+@@ -375,7 +397,7 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
+ 
+   case 0x3034: {
+     regs.pbr = data & 0x7f;
+-    flushCache();
++    if(!slip_strict_cache) flushCache();
+   } break;
+ 
+   case 0x3037: {
+@@ -397,6 +419,7 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
  }
  
  void SuperFX::step(unsigned clocks) {
@@ -67,7 +104,7 @@ index 309f75a..6f2adcf 100644
    if(regs.romcl) {
      regs.romcl -= std::min(clocks, regs.romcl);
      if(regs.romcl == 0) {
-@@ -436,6 +458,8 @@ void SuperFX::syncRAMBuffer() {
+@@ -436,6 +459,8 @@ void SuperFX::syncRAMBuffer() {
  
  uint8_t SuperFX::readRAMBuffer(uint16_t addr) {
    syncRAMBuffer();

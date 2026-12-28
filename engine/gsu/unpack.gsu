@@ -6,7 +6,11 @@
 .p816
 .include "view.inc"
 .include "draw.inc"
+.ifdef WIDE                     ; the same numbers as in content/original/gen/build.py
+VIEW_BANK = $54
+.else
 VIEW_BANK = $48
+.endif
 .export unpack_view
 
 .segment "GSU"

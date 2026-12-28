@@ -10,6 +10,7 @@ import ctypes as C
 import multiprocessing as mp
 import os
 import pathlib
+import random
 
 import numpy as np
 
@@ -164,6 +165,32 @@ def _child(conn, fn, args, kw):
         import traceback
         conn.send((False, f"{e!r}\n{traceback.format_exc()}"))
     conn.close()
+
+
+def labels(path):
+    """Addresses by name, from the label file ld65 writes."""
+    return {n.lstrip("."): int(a, 16) for _, a, n in map(str.split, pathlib.Path(path).read_text().splitlines())}
+
+
+class Presses:
+    """Press Select at random moments: call before every field. Holds last 1 to 7
+    fields and presses are at least `least` fields apart, so that a program which
+    looks between pictures can tell them all apart."""
+
+    def __init__(self, machine, seed, least=12, most=40):
+        self.m, self.rng, self.least, self.most = machine, random.Random(seed), least, most
+        self.count, self.next, self.release = 0, self.rng.randint(least, most), 0
+
+    def field(self):
+        self.next -= 1
+        self.release -= 1
+        if self.next == 0:
+            self.m.pad("Select")
+            self.count += 1
+            self.release = self.rng.randint(1, 7)
+            self.next = self.rng.randint(self.least, self.most)
+        elif self.release == 0:
+            self.m.pad()
 
 
 def parallel(jobs, timeout=300):

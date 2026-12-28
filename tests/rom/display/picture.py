@@ -58,9 +58,7 @@ def field(shape, frame, sprite_field):
 def main(out):
     obj = np.zeros((128, 128), int)
     obj[:16, :16] = TILE
-    for wide in (False, True):
-        p = pathlib.Path(out) / ("assets_wide.bin" if wide else "assets_tall.bin")
-        p.write_bytes(vidbank.build(wide, HUD, PALETTE, obj))
+    pathlib.Path(out).write_bytes(vidbank.build(HUD, PALETTE, obj))
 
 
 if __name__ == "__main__":

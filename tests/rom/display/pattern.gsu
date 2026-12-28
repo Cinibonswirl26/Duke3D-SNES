@@ -3,7 +3,11 @@
 ; picture made of two frames cannot pass the host's check.
 .p816
 .include "view.inc"
-.export pattern_job
+
+.segment "JOBS"                 ; see engine/gsu/jobs.gsu
+  iwt r15,#pattern_job
+  nop
+
 .segment "GSU"
 .align 16
 pattern_job:

@@ -1,11 +1,12 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ; Display test: a new pattern every frame, 40 moving sprites, a fixed status bar.
+; Select changes the window shape.
 .p816
 .smart
 .include "snes.inc"
 .include "view.inc"
-.import gsu_start, gsu_wait, video_init, pattern_job, oam_buf
-.importzp fields, frame_ready, front_fb, copy_len, copy_src, copy_dst
+.import gsu_start, gsu_wait, video_init, shape_poll, shape_show, oam_buf
+.importzp fields, frame_ready, front_fb, copy_len, copy_src, copy_dst, draw_shape, view_top
 .export main, field_hook
 
 .segment "ZEROPAGE"
@@ -24,10 +25,16 @@ main:
   .i16
   lda #FB0
   sta back_fb
-  jsl field_hook
+  lda #SHAPE_DEFAULT
+  sta draw_shape
   jsl video_init
+@settle:                        ; read the joypad before the first picture, so that a
+  lda fields                    ; test can choose its shape
+  cmp #2
+  bcc @settle
 
 next_frame:
+  jsl shape_poll
   lda frame_no                  ; c[x] = frame*73 + x*5
   asl
   asl
@@ -47,7 +54,7 @@ next_frame:
   adc #5
   inx
   inx
-  cpx #VIEW_W*2
+  cpx #WIDE_W*2                 ; TALL ignores the last 16
   bne @fill
   lda back_fb
   sta params+256
@@ -84,19 +91,20 @@ next_frame:
   lda copy_len                  ; done during the next blank
   bne @copied
 
-  lda #.loword(pattern_job)
+  lda #GSU_JOBS
   jsl gsu_start
   jsl gsu_wait
 @shown:
   lda frame_ready               ; the previous picture must be on its way out
   bne @shown
+  jsl shape_show
   lda back_fb
   sta front_fb
   eor #(FB0 ^ FB1)
   sta back_fb
   inc frame_ready
   inc frame_no
-  bra next_frame
+  jmp next_frame
 
 ; Called every field: place sprites for the next one from the field number.
 field_hook:
@@ -125,7 +133,8 @@ field_hook:
   pha
   asl
   adc 1,s
-  adc #VIEW_TOP+3               ; shown one line below its Y value
+  adc #3                        ; shown one line below its Y value
+  adc view_top
   xba
   ora tmp
   sta oam_buf,y

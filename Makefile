@@ -8,12 +8,12 @@ CORE := $(B)/engine/boot.o $(B)/engine/gsu.o
 .PHONY: all rom test unit emu emulators guard clean
 .SECONDARY:
 all: rom
-rom: $(B)/optest.sfc $(B)/display_tall.sfc $(B)/display_wide.sfc $(B)/scene_tall.sfc $(B)/scene_wide.sfc
+rom: $(B)/optest.sfc $(B)/trespass.sfc $(B)/display.sfc $(B)/scene.sfc
 
 emulators:
 	tests/harness/setup.sh
 
-$(B)/engine/%.o: engine/cpu/%.s engine/include/snes.inc | $(B)/engine
+$(B)/engine/%.o: engine/cpu/%.s engine/include/snes.inc engine/include/view.inc | $(B)/engine
 	$(CA) -o $@ $<
 
 $(B)/optest/optest.gsu $(B)/optest/optable.s &: tests/rom/optest/gen.py tests/rom/optest/cases.py | $(B)/optest
@@ -27,21 +27,52 @@ $(B)/optest/main.o: tests/rom/optest/main.s engine/include/snes.inc | $(B)/optes
 $(B)/optest.bin: $(CORE) $(B)/optest/main.o $(B)/optest/optable.o $(B)/optest/optest.gsu.o $(CFG)
 	ld65 -C $(CFG) -o $@ -Ln $(B)/optest.lbl -m $(B)/optest.map $(filter %.o,$^)
 
-# The engine is built once per window shape
-$(B)/display/assets_tall.bin $(B)/display/assets_wide.bin &: tests/rom/display/picture.py tools/vidbank.py | $(B)/display
-	$(PY) tests/rom/display/picture.py $(B)/display
-CONTENT := $(wildcard content/original/gen/*.py) tools/tables.py tools/portal.py tools/draw_spec.py tools/vidbank.py
+# A ROM that breaks the bus rules, to test the test emulator
+$(B)/trespass/spin.gsu.s: tests/rom/trespass/spin.gsu tools/xas/xas.py | $(B)/trespass
+	$(PY) tools/xas/xas.py $< -o $@
+$(B)/trespass/spin.gsu.o: $(B)/trespass/spin.gsu.s
+	$(CA) -o $@ $<
+$(B)/trespass/main.o: tests/rom/trespass/main.s engine/include/snes.inc | $(B)/trespass
+	$(CA) -o $@ $<
+$(B)/trespass.bin: $(CORE) $(B)/trespass/main.o $(B)/trespass/spin.gsu.o $(CFG)
+	ld65 -C $(CFG) -o $@ -Ln $(B)/trespass.lbl -m $(B)/trespass.map $(filter %.o,$^)
+
+# GSU code is built once per window shape
 S := tall
-F :=
+F := -D TALL
 include mk/shape.mk
 S := wide
 F := -D WIDE
 include mk/shape.mk
 
+# Display test
+$(B)/display/assets.bin: tests/rom/display/picture.py tools/vidbank.py | $(B)/display
+	$(PY) $< $@
+$(B)/display/main.o: tests/rom/display/main.s engine/include/snes.inc engine/include/view.inc | $(B)/display
+	$(CA) -o $@ $<
+$(B)/display.bin: $(CORE) $(B)/engine/video.o $(B)/display/main.o $(CFG)
+	ld65 -C $(CFG) -o $@ -Ln $(B)/display.lbl -m $(B)/display.map $(filter %.o,$^)
+$(B)/display.sfc: $(B)/display.bin $(B)/tall/pattern.img $(B)/wide/pattern.img $(B)/display/assets.bin tools/mkrom.py
+	$(PY) tools/mkrom.py $< -o $@ --gsu $(B)/tall/pattern.img $(B)/wide/pattern.img --bank $(B)/display/assets.bin
+
+# The M2 scene: original art, a prepared camera path, and the real drawing code
+CONTENT := $(wildcard content/original/gen/*.py) tools/tables.py tools/portal.py tools/draw_spec.py tools/vidbank.py
+$(B)/scene/art.bin $(B)/scene/art.inc &: $(CONTENT) | $(B)/scene
+	$(PY) content/original/gen/build.py art -o $(B)/scene/art.bin
+$(B)/scene/tall.bin $(B)/scene/wide.bin: $(B)/scene/%.bin: $(CONTENT) $(B)/scene/art.bin
+	$(PY) content/original/gen/build.py $* --art $(B)/scene/art.bin -o $@
+$(B)/scene/main.o: tests/rom/scene/main.s engine/include/snes.inc engine/include/view.inc engine/include/jobs.inc $(B)/scene/art.inc
+	$(CA) -I $(B)/scene -o $@ $<
+$(B)/scene.bin: $(CORE) $(B)/engine/video.o $(B)/scene/main.o $(CFG)
+	ld65 -C $(CFG) -o $@ -Ln $(B)/scene.lbl -m $(B)/scene.map $(filter %.o,$^)
+SCENE_BANKS := $(B)/scene/art.bin $(B)/scene/tall.bin $(B)/scene/wide.bin
+$(B)/scene.sfc: $(B)/scene.bin $(B)/tall/draw.img $(B)/wide/draw.img $(SCENE_BANKS) tools/mkrom.py
+	$(PY) tools/mkrom.py $< -o $@ --gsu $(B)/tall/draw.img $(B)/wide/draw.img $(addprefix --bank ,$(SCENE_BANKS))
+
 $(B)/%.sfc: $(B)/%.bin tools/mkrom.py
 	$(PY) tools/mkrom.py $< -o $@
 
-$(B)/engine $(B)/optest $(B)/display $(B)/tall $(B)/wide:
+$(B)/engine $(B)/optest $(B)/trespass $(B)/display $(B)/scene $(B)/tall $(B)/wide:
 	mkdir -p $@
 
 unit:

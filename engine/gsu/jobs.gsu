@@ -1,0 +1,15 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Entry points of the drawing image, 8 bytes each (engine/include/jobs.inc).
+.p816
+.include "view.inc"
+.include "jobs.inc"
+.import unpack_view, draw_view
+
+.segment "JOBS"
+.assert * = JOB_UNPACK, lderror, "job table order"
+  iwt r15,#unpack_view
+  nop
+.align 8
+.assert * = JOB_DRAW, lderror, "job table order"
+  iwt r15,#draw_view
+  nop

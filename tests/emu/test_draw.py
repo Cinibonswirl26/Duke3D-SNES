@@ -2,11 +2,13 @@
 """M2: walls, floors and sprites drawn by the GSU against the reference renderer.
 
   * every view on the camera path, and random piece lists, byte for byte
-  * the same path as a player would see it, on screen, in three emulators
+  * the same path as a player would see it, on screen, in three emulators, in each
+    shape and with Select pressed at random moments
   * what a wall pixel and a wall column cost, charging for RAM reads
   * how large an enemy is at a distance
 """
 import collections
+import functools
 import pathlib
 import random
 import sys
@@ -21,27 +23,26 @@ import draw_spec  # noqa: E402
 import emu  # noqa: E402
 import portal  # noqa: E402
 import scuttler  # noqa: E402
+import statusbar  # noqa: E402
 import tables  # noqa: E402
 
 SHAPES = ("tall", "wide")
+CORES = {"bsnes-jg": 5, "mesen-s": 0, "mednafen_supafaust": 0}     # with the charge for RAM reads
 FIELD = 356746                  # GSU clocks in one NTSC field
-VIEWS = int((ROOT / "build/tall/scene.inc").read_text().split("=")[1])
+VIEWS = int((ROOT / "build/scene/art.inc").read_text().split("=")[1])
 RANDOM_VIEWS = 150              # for each shape
-
-
-def labels(path):
-    return {n.lstrip("."): int(a, 16) for _, a, n in map(str.split, path.read_text().splitlines())}
+SHAPE_KEYS = dict(tall=["Select"], wide=[])     # held from power-on to get that shape
 
 
 class Rom:
-    """A scene ROM, whose view banks can be replaced."""
+    """The scene ROM, seen from one window shape. The views can be replaced."""
 
     def __init__(self, shape, views=None):
-        self.data = np.fromfile(ROOT / f"build/scene_{shape}.sfc", np.uint8)
-        self.path = ROOT / f"build/scene_{shape}.sfc"
+        self.path, self.first = ROOT / "build/scene.sfc", build.VIEWS[shape]
+        self.data = np.fromfile(self.path, np.uint8)
         if views:
-            packed = np.frombuffer(build.pack_views(views), np.uint8)
-            at = (build.VIEWS - 0x40) * 0x10000
+            packed = np.frombuffer(build.pack_views(shape, views), np.uint8)
+            at = (self.first - 0x40) * 0x10000
             self.data[at:at + len(packed)] = packed
 
     def save(self, name):
@@ -56,7 +57,7 @@ class Rom:
 
     def view(self, i):
         """(horizon row, piece list) as stored in the ROM."""
-        at = self.bank(build.VIEWS)[i * 4:i * 4 + 3]
+        at = self.bank(self.first)[i * 4:i * 4 + 3]
         words = self.bank(int(at[2]))[int(at[0]) | int(at[1]) << 8:]
         n, horizon = words[:4].view("<u2")
         return int(horizon) - 1, [int(w) for w in words[4:4 + 2 * int(n)].view("<u2")]
@@ -80,8 +81,9 @@ def draw(shape, rom, first, count, want, cost=5):
     """Draw views on the GSU, each job in a field of its own, and add the pictures
     and the measured costs to the reference results in `want`."""
     view = tables.View(shape)
-    lab = labels(ROOT / f"build/scene_{shape}.lbl")
+    lab = emu.labels(ROOT / "build/scene.lbl")
     m = emu.Bsnes(rom.path, ram_read_cost=cost)
+    m.pad(*SHAPE_KEYS[shape])
     get = lambda n: int(m.wram[lab[n]]) | int(m.wram[lab[n] + 1]) << 8        # noqa: E731
     while m.counter("go_count") == 0:
         m.wram[lab["measure"]] = 1
@@ -212,8 +214,9 @@ def average_column(column, work):
 # --- size of an enemy ---------------------------------------------------------
 def enemy_size(shape, body_heights):
     """Rows and columns an enemy covers at a distance of so many of its own heights."""
-    scene = build.Scene(shape)
-    art = scene.banks[build.CREATURES][:4096].reshape(64, 64).T
+    bank = Rom(shape).bank
+    scene = build.Scene(shape, bank)
+    art = bank(build.CREATURES)[:4096].reshape(64, 64).T
     body = int(np.ptp(np.nonzero(art.any(1))[0]) + 1) * scuttler.SIZE // 64
     views = []
     for present in (True, False):
@@ -230,24 +233,42 @@ def enemy_size(shape, body_heights):
 
 
 # --- on screen ----------------------------------------------------------------
-def screen(shape, core, cost, first, count):
-    """Play the path normally and compare the window in every field.
-
-    Uploads and bus loans now fall anywhere in a drawing job. The areas behind the
-    tool and the sight are left out; test_display checks sprites."""
-    rom, view = Rom(shape), tables.View(shape)
-    lab = labels(ROOT / f"build/scene_{shape}.lbl")
+def scene_screen(shape, palette, hud):
+    """Functions that give scanlines 1-224 for a view, and hide what sprites cover."""
+    view = tables.View(shape)
     top, lines, left = (9, 176, 0) if view.wide else (33, 128, 16)
-    pal = rom.bank(0x41)[0x5800:0x5A00].view("<u2").astype(int)
-    seen = np.ones((lines, view.w * 2), bool)
-    seen[lines - 64:, 130 - left:204 - left] = False
-    seen[lines // 2 - 11:lines // 2 + 11, 118 - left:138 - left] = False
+    end = top - 1 + lines
+    clear = np.ones((224, 256), bool)
+    clear[end - 64:end, 130:204] = False                                    # the tool
+    clear[top - 1 + lines // 2 - 11:top - 1 + lines // 2 + 11, 118:138] = False  # the sight
+    blank = np.zeros((224, 256), int)
+    blank[end:end + 32] = palette[np.where(hud, 112 + hud, 0)]
 
-    def window(i):
-        px = pal[PATH[shape][i % VIEWS]["want"]].repeat(2, 1).repeat(lines // view.h, 0)
-        return np.where(seen, px, 0)
+    @functools.lru_cache(maxsize=4)
+    def picture(i):
+        out = blank.copy()
+        out[top - 1:end, left:left + view.w * 2] = \
+            palette[PATH[shape][i % VIEWS]["want"]].repeat(2, 1).repeat(lines // view.h, 0)
+        return np.where(clear, out, 0)
 
+    return picture, lambda px: np.where(clear, px, 0)
+
+
+def screen(shape, core, cost, first, count):
+    """Play the path normally and compare the whole screen in every field, except
+    behind the tool and the sight: test_display checks sprites.
+
+    Uploads and bus loans now fall anywhere in a drawing job. With shape "both",
+    Select is pressed at random moments; the path must go on without a gap."""
+    both = shape == "both"
+    names = SHAPES if both else (shape,)
+    rom, lab = Rom(names[0]), emu.labels(ROOT / "build/scene.lbl")
+    palette = rom.bank(build.VIDEO)[0x5800:0x5A00].view("<u2").astype(int)
+    hud = statusbar.build()
+    parts = {s: scene_screen(s, palette, hud) for s in names}
     m = emu.Bsnes(rom.path, ram_read_cost=cost) if core == "bsnes-jg" else emu.Libretro(rom.path, core)
+    now = "wide" if both else shape
+    m.pad(*SHAPE_KEYS[now])
     if first:                                   # only possible where work RAM is visible
         while m.counter("go_count") == 0:
             m.wram[lab["view_no"]], m.wram[lab["view_no"] + 1] = first & 255, first >> 8
@@ -255,36 +276,57 @@ def screen(shape, core, cost, first, count):
 
     def got():
         f = m.frame()
-        at = (f.shape[0] - 224) // 2 + top - 1
-        f = emu.five_bit(f[at:at + lines, ::f.shape[1] // 256][:, left:left + view.w * 2])
-        return np.where(seen, f[..., 0] | f[..., 1] << 5 | f[..., 2] << 10, 0)
+        at = (f.shape[0] - 224) // 2
+        f = emu.five_bit(f[at:at + 224, ::f.shape[1] // 256])
+        return f[..., 0] | f[..., 1] << 5 | f[..., 2] << 10
 
-    now, ahead, tool = window(first), window(first + 1), set()
+    def shows(s, i):
+        return np.array_equal(parts[s][1](pic), parts[s][0](first + i))
+
+    tool = set()
     for _ in range(80):
         m.run()
-        if np.array_equal(got(), now):
+        pic = got()
+        if shows(now, 0):
             break
     else:
         return dict(error="the first view never appeared")
-    done, wrong, since, gaps = 0, [], 0, collections.Counter()
+    presses = emu.Presses(m, core) if both else None
+    done, wrong, since, black, changes, gaps = 0, [], 0, 0, 0, collections.Counter()
+    pressed, waits = None, [0]                  # fields from a press to the new shape
     while done < count:
+        if both:
+            before = presses.count
+            presses.field()
+            pressed = 0 if presses.count > before else None if pressed is None else pressed + 1
         m.run()
         since += 1
         if m.wram is not None:
             tool.add(int(m.wram[lab["gun_x"]]))
         pic = got()
-        if np.array_equal(pic, ahead):          # tested first: a still camera repeats a view
-            now, ahead, done = ahead, window(first + done + 2), done + 1
-            gaps[since] += 1
-            since = 0
-        elif not np.array_equal(pic, now):
-            wrong.append((first + done, int((pic != now).sum())))
-        if since > 12:
-            wrong.append((first + done, "the picture stopped changing"))
-            break
+        if both and not pic.any():
+            black += 1
+            continue
+        if black:
+            now = "tall" if now == "wide" else "wide"
+            if black != 1 + (now == "wide") or not shows(now, done + 1):
+                wrong.append((first + done, f"{now} after {black} black fields"))
+            changes, black = changes + 1, 0
+            waits.append(pressed)
+            pressed = None
+        elif not shows(now, done + 1):          # tested first: a still camera repeats a view
+            if not shows(now, done):
+                wrong.append((first + done, now))
+            if since > 12:
+                wrong.append((first + done, "the picture stopped changing"))
+                break
+            continue
+        done += 1
+        gaps[since] += 1
+        since = 0
     bus = (m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else (0, 0)
     return dict(wrong=len(wrong), first_wrong=wrong[:3], views=done, gaps=dict(gaps), bus=bus,
-                tool=sorted(tool))
+                tool=sorted(tool), changes=changes, slowest=max(waits), presses=presses.count if both else 0)
 
 
 class Draw(unittest.TestCase):
@@ -301,7 +343,8 @@ class Draw(unittest.TestCase):
             jobs[s, "random"] = (compare_random, s, 1)
             jobs[s, "cost"] = (wall_costs, s)
             jobs[s, "enemy"] = (enemy_size, s, 8)
-            for core, cost in (("bsnes-jg", 5), ("mesen-s", 0), ("mednafen_supafaust", 0)):
+        for s in (*SHAPES, "both"):
+            for core, cost in CORES.items():
                 jobs[s, core] = (screen, s, core, cost, 0, VIEWS - 1)
         cls.got = dict(zip(jobs, emu.parallel(list(jobs.values()), timeout=600)))
 
@@ -323,7 +366,7 @@ class Draw(unittest.TestCase):
 
     def test_screen_in_three_emulators(self):
         def test(s, got):
-            for core in ("bsnes-jg", "mesen-s", "mednafen_supafaust"):
+            for core in CORES:
                 r = got(core)
                 print(s, core, r, file=sys.stderr)
                 self.assertEqual((r.get("error"), r.get("first_wrong"), r.get("bus")), (None, [], (0, 0)))
@@ -332,6 +375,17 @@ class Draw(unittest.TestCase):
                 if r["tool"]:
                     self.assertEqual(r["tool"], list(range(132, 140)))       # it sways
         self.each(test)
+
+    def test_changing_shape_on_the_way(self):
+        for core in CORES:
+            with self.subTest(core=core):
+                r = self.got["both", core]
+                print("both", core, r, file=sys.stderr)
+                self.assertEqual((r.get("error"), r.get("first_wrong"), r.get("bus")), (None, [], (0, 0)))
+                self.assertEqual(r["views"], VIEWS - 1)
+                self.assertGreater(r["changes"], 30)
+                self.assertLessEqual(r["slowest"], 15)          # a quarter of a second
+                self.assertIn(r["presses"] - r["changes"], (0, 1))       # the last may be on its way
 
     def test_wall_cost(self):
         def test(s, got):

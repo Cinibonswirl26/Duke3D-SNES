@@ -27,7 +27,7 @@
 .ifndef DRAW_INC
 DRAW_INC = 1
 
-TABLE_BANK  = 1                 ; GSU bank with the reciprocal and gradient tables
+TABLE_BANK  = GSU_BANK          ; the reciprocal and gradient tables sit beside the code
 
 COLS        = GSU_WORK+16       ; 16 bytes per column, see draw.gsu
 SPR_STACK   = COLS + 130*16     ; 4 bytes per visible sprite

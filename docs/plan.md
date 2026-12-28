@@ -18,7 +18,7 @@ You want Duke Nukem 3D running on a SNES with a Super FX 2, a full episode in sc
 - Simplified: walls at most 64x64 textures, flat shaded floors, shaded slopes, fewer enemy angles, fewer sounds, simplified maps
 - Dropped: mirrors, live camera monitors, room-over-room, multiplayer, cutscenes
 
-The GRP is about 21 times larger than the 2 MB ROM limit, so heavy reduction is unavoidable. How much each level loses is unknown until the converter's `stats` command runs on your GRP.
+The GRP is about 7 times larger than the 6 MB ROM limit, and most of it must fit the 2 MB the GSU can read, so heavy reduction is unavoidable. How much each level loses is unknown until the converter's `stats` command runs on your GRP.
 
 ## Architecture
 
@@ -26,8 +26,10 @@ The GRP is about 21 times larger than the 2 MB ROM limit, so heavy reduction is 
 
 | Shape | On screen | Trade-off |
 |---|---|---|
-| 112x128 (leaning this way) | 224x128 | Sharper; distant enemies nearly twice as tall; whole frame uploads in one blank |
-| 128x88 | 256x176 | Larger and blockier; split upload |
+| 112x128 | 224x128 | Sharper; distant enemies nearly twice as tall; whole frame uploads in one blank |
+| 128x88 (at start-up) | 256x176 | Larger and blockier; split upload |
+
+The player switches between them at any time with Select.
 
 **Work split**
 - **GSU:** portal walk, walls, floors, sprites, and also collision, line of sight and hitscan. The CPU can't read ROM while the GSU owns it, and wall data doesn't fit in WRAM.
@@ -40,7 +42,8 @@ The GRP is about 21 times larger than the 2 MB ROM limit, so heavy reduction is 
 
 | Resource | Limit | Notes |
 |---|---|---|
-| ROM | 2,048 KB | 448 textures, 320 enemies, 336 levels (6 x 56), 288 effects/speech, 144 weapons, 160 engine, 352 other incl. 64 reserve |
+| ROM the GSU can read | 2,048 KB | With everything in here: 448 textures, 320 enemies, 336 levels (6 x 56), 288 effects/speech, 144 weapons, 160 engine, 352 other incl. 64 reserve |
+| ROM only the CPU can read | 4,096 KB | Sound, speech, music, weapons, menus. Moving effects, speech and weapons here frees 432 KB above |
 | Game Pak RAM | 64 KB, battery | 112x128 leaves 1,344 bytes spare with a 64-entry piece list |
 | Resident CPU code | 48 KB | Tightest limit; checked in CI |
 | CPU per tick | about 77,700 cycles | Start with 16 awake actors |
@@ -86,7 +89,7 @@ Speed limits below charge 5 extra cycles per GSU RAM byte read, because emulator
 | **M7** | One level from your GRP, built on your PC | Converts, loads, walkable, inside limits |
 | **M8** | All systems: 6 weapons, 5 enemies, water, moving sectors, menus, automap, music | Test room per effect type; you can finish the M7 level |
 | **M9** | Boss, level flow, original pack with boss arena | Original pack finishes start to end by replay; saves survive 100 random power cuts |
-| **M10** | Six-level episode from your GRP | Exactly 2 MB; every level finishable; 10-hour soak with no overrun |
+| **M10** | Six-level episode from your GRP | At most 6 MB; every level finishable; 10-hour soak with no overrun |
 | **M11** | Release: docs, matching source, "emulator-tested only" label | Clean build from a fresh checkout |
 
 **Order matters.** M1, M2 and M4 can each kill or change the design, so they come before any game code.
@@ -124,3 +127,8 @@ Speed limits below charge 5 extra cycles per GSU RAM byte read, because emulator
 - The SPC700 half of `xas` moves from M0 to the first milestone that needs sound (M6).
 - The second emulator is a cached libretro build of Mesen-S, with Mednafen as a third, instead of MesenCE built from source.
 - M1 is checked in all three emulators, not just one.
+- Both window shapes stay, and the player switches in game. Each later speed limit applies to both.
+- The ROM limit is the largest size sold during the console's life, 6 MB, instead of 2 MB. The GSU
+  can still read only 2 MB. With sound and weapons moved out there is room for about 880 KB of
+  textures; all textures of the episode, capped at 64x64, need 780 KB. The M3 plan sets the new split.
+- Few emulators show the ROM beyond 2 MB, and not at the same place: see `docs/results.md`.

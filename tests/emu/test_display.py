@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""M1: every pixel of every field, for both window shapes.
+"""M1: every pixel of every field, in both window shapes and while changing shape.
 
 Each frame has a different pattern, so a picture that mixes two frames (tearing),
 drops an upload or slips a line cannot match. SLIPWAY_FIELDS sets the length.
@@ -17,25 +17,16 @@ import emu  # noqa: E402
 import picture  # noqa: E402
 
 FIELDS = int(os.environ.get("SLIPWAY_FIELDS", 3600))
+ROM = ROOT / "build/display.sfc"
+# bsnes-jg with strict and stock memory timing, then two unrelated emulators.
+RUNS = [("bsnes-jg", 5), ("bsnes-jg", 0), ("mesen-s", 0), ("mednafen_supafaust", 0)]
 
 
-def labels(path):
-    out = {}
-    for line in path.read_text().splitlines():
-        _, addr, name = line.split()
-        out[name.lstrip(".")] = int(addr, 16)
-    return out
-
-
-def watch(shape_name, fields, ram_cost, core="bsnes-jg"):
-    shape = picture.Shape(shape_name == "wide")
-    lab = labels(ROOT / f"build/display_{shape_name}.lbl")
-    rom = ROOT / f"build/display_{shape_name}.sfc"
-    m = emu.Bsnes(rom, ram_read_cost=ram_cost) if core == "bsnes-jg" else emu.Libretro(rom, core)
-
-    def word(name):             # None in an emulator that hides work RAM
-        return None if m.wram is None else int(m.wram[lab[name]]) | int(m.wram[lab[name] + 1]) << 8
-
+def start(core, ram_cost, tall):
+    """An emulator at power-on, and a function that reads back its colour indices."""
+    m = emu.Bsnes(ROM, ram_read_cost=ram_cost) if core == "bsnes-jg" else emu.Libretro(ROM, core)
+    if tall:                    # and never let go: holding must not count as pressing again
+        m.pad("Select")
     pal = np.array([[c & 31, c >> 5 & 31, c >> 10 & 31] for c in picture.PALETTE])
     lookup = np.full(1 << 15, -1)
     lookup[pal[:, 0] | pal[:, 1] << 5 | pal[:, 2] << 10] = np.arange(256)
@@ -46,16 +37,32 @@ def watch(shape_name, fields, ram_cost, core="bsnes-jg"):
         f = emu.five_bit(f[top:top + 224, ::f.shape[1] // 256])
         return lookup[f[..., 0] | f[..., 1] << 5 | f[..., 2] << 10]
 
-    # Find the first field that shows frame 0, and which sprite position it has.
+    return m, seen
+
+
+def first_frame(m, seen, shape):
+    """Run until frame 0 is on screen; returns its sprite position."""
     for _ in range(60):
         m.run()
         got = seen()
         near = got.any() and [k for k in range(60) if np.array_equal(got, picture.field(shape, 0, k))]
         if near:
-            break
-    else:
+            return near[0]
+    return None
+
+
+def watch(shape_name, fields, ram_cost, core="bsnes-jg"):
+    shape = picture.Shape(shape_name == "wide")
+    lab = emu.labels(ROOT / "build/display.lbl")
+    m, seen = start(core, ram_cost, not shape.wide)
+
+    def word(name):             # None in an emulator that hides work RAM
+        return None if m.wram is None else int(m.wram[lab[name]]) | int(m.wram[lab[name] + 1]) << 8
+
+    sprites = first_frame(m, seen, shape)
+    if sprites is None:
         return dict(error="frame 0 never appeared")
-    frame, sprites, bad, changes, first_bad = 0, near[0], 0, [], None
+    frame, bad, changes, first_bad = 0, 0, [], None
     top = (m.frame().shape[0] - 224) // 2
     outside = m.frame()[:top].any() or m.frame()[top + 224:].any()
     for i in range(fields):
@@ -79,14 +86,53 @@ def watch(shape_name, fields, ram_cost, core="bsnes-jg"):
                 bus=(m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else None)
 
 
+def switch(fields, ram_cost, core):
+    """Press Select at random moments. Every field must be a whole picture in one
+    shape, or black for exactly as long as the new shape takes to upload; no frame
+    may be left out, and every press must change the shape once."""
+    shapes = picture.Shape(False), picture.Shape(True)
+    m, seen = start(core, ram_cost, False)
+    sprites = first_frame(m, seen, shapes[1])
+    if sprites is None:
+        return dict(error="frame 0 never appeared")
+    presses = emu.Presses(m, f"{core} {ram_cost}")
+    wide, frame, black, changes, waits, wrong = 1, 0, 0, 0, [], []
+    since = None                                # fields since a press not yet answered
+    for i in range(fields):
+        before = presses.count
+        presses.field()
+        m.run()
+        sprites += 1
+        since = 0 if presses.count > before else since if since is None else since + 1
+        got = seen()
+        if not got.any():
+            black += 1
+            continue
+        if black:
+            shape = shapes[not wide]
+            if black != 1 + shape.wide or not np.array_equal(got, picture.field(shape, frame + 1, sprites)):
+                wrong.append((i, frame, "after black", black))
+            wide, frame, black, changes = int(shape.wide), frame + 1, 0, changes + 1
+            waits.append(since)
+            since = None
+        elif np.array_equal(got, picture.field(shapes[wide], frame + 1, sprites)):
+            frame += 1
+        elif not np.array_equal(got, picture.field(shapes[wide], frame, sprites)):
+            wrong.append((i, frame, "wide" if wide else "tall"))
+    return dict(wrong=len(wrong), first_wrong=wrong[:3], presses=presses.count, changes=changes,
+                pending=since is not None, slowest=max((w for w in waits if w is not None), default=0), frames=frame,
+                bus=(m.counter("bus_rom"), m.counter("bus_ram")) if core == "bsnes-jg" else (0, 0))
+
+
 class Display(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # bsnes-jg with strict and stock memory timing, then two unrelated emulators.
-        runs = [("bsnes-jg", 5), ("bsnes-jg", 0), ("mesen-s", 0), ("mednafen_supafaust", 0)]
-        jobs = [(watch, s, FIELDS, cost, core) for s in ("tall", "wide") for core, cost in runs]
-        cls.got = {j[1:]: r for j, r in zip(jobs, emu.parallel(jobs, timeout=900))}
-        for k, r in cls.got.items():
+        jobs = [(watch, s, FIELDS, cost, core) for s in ("tall", "wide") for core, cost in RUNS]
+        both = [(switch, FIELDS, cost, core) for core, cost in RUNS]
+        out = emu.parallel(jobs + both, timeout=900)
+        cls.got = {j[1:]: r for j, r in zip(jobs, out)}
+        cls.switched = {j[1:]: r for j, r in zip(both, out[len(jobs):])}
+        for k, r in [*cls.got.items(), *cls.switched.items()]:
             print(k, r, file=sys.stderr)
 
     def check(self, test, needs="frames"):
@@ -103,6 +149,15 @@ class Display(unittest.TestCase):
             self.assertGreater(r["frames"], FIELDS // 8)
         self.check(test)
 
+    def test_changing_shape_at_any_moment(self):
+        for (_, cost, core), r in self.switched.items():
+            with self.subTest(core=core, ram_read_cost=cost):
+                self.assertNotIn("error", r)
+                self.assertEqual((r["wrong"], r["first_wrong"], r["bus"]), (0, [], (0, 0)))
+                self.assertEqual(r["changes"], r["presses"] - r["pending"])
+                self.assertGreater(r["changes"], FIELDS // 60)
+                self.assertLessEqual(r["slowest"], 15)          # a quarter of a second
+
     def test_drawing_time_really_varied(self):
         self.check(lambda shape, r: self.assertGreaterEqual(len(r["gaps"]), 3))
 
@@ -113,7 +168,7 @@ class Display(unittest.TestCase):
         self.check(lambda shape, r: self.assertEqual(r["bus"], (0, 0)), "bus")
 
     def test_uploads_finish_before_the_display_restarts(self):
-        # The TOP interrupt fires at line VIEW_TOP-2 of the next field.
+        # The TOP interrupt fires two lines above the window, in the next field.
         self.check(lambda shape, r: self.assertLessEqual(r["blank_end"], 262 + shape.top - 4),
                    "blank_end")
 

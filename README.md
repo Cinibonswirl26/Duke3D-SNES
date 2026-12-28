@@ -25,6 +25,9 @@ Needs `ca65`/`ld65` (package `cc65`), Python 3 with NumPy and Pillow, a C++ comp
     make guard       # check that no game data or incompatible code has crept in
     python3 tools/guard/guard.py --install   # run that check before every commit
 
+`build/scene.sfc` is the one to look at: a walk through a small test room. It moves by
+itself; **Select** switches between the wide and the tall window at any time.
+
 ## Licence
 
 Code: GPL-2.0-or-later (`LICENSE`). Original art, maps and audio under `content/original/`: CC0-1.0.

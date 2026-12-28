@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Generate the data banks of the M2 scene ROM.
 
-    build.py {tall,wide} -o banks.bin        banks $41 onwards, 64 KB each
+    build.py art -o art.bin                      banks $41-$47, and art.inc with the
+                                                 number of views
+    build.py {tall,wide} --art art.bin -o v.bin  the 12 banks of views for that shape
 
-Bank $41 video assets, $42-$43 wall textures, $44-$45 creatures, $48 on: views.
+Bank $41 video assets in the lower half (the upper half is GSU code), $42-$43 wall
+textures, $44-$45 creatures, $48-$53 views for TALL, $54-$5F views for WIDE.
 """
 import argparse
-import functools
 import pathlib
 import sys
 
@@ -27,7 +29,8 @@ import textures  # noqa: E402
 import vidbank  # noqa: E402
 
 BANK = 0x10000
-FIRST, TEXTURES, CREATURES, VIEWS = 0x41, 0x42, 0x44, 0x48
+VIDEO, TEXTURES, CREATURES = 0x41, 0x42, 0x44
+VIEWS, VIEW_BANKS = dict(tall=0x48, wide=0x54), 12      # the same numbers as in unpack.gsu
 
 
 def word(first_bank, slot):
@@ -40,28 +43,29 @@ def by_columns(pictures):
     return data + b"\0" * (-len(data) % BANK)
 
 
-@functools.lru_cache(None)
-def art():
-    """Everything that does not depend on the window shape."""
+def art_banks():
+    """Banks $41 to $47: everything that does not depend on the window shape. Takes a while."""
     gun, gun_colours = driver.build()
     cross, cross_colours = driver.crosshair()
     sheet = np.zeros((128, 128), np.uint8)
     sheet[:64, :64], sheet[:16, 64:80] = gun, cross
     pal = palette.build([gun_colours, cross_colours])
-    return textures.build(), scuttler.build(), sheet, pal, statusbar.build()
+    out = vidbank.build(statusbar.build(), pal, sheet)
+    for end, data in ((TEXTURES, by_columns(textures.build())), (CREATURES, by_columns(scuttler.build())),
+                      (VIEWS["tall"], b"")):
+        room = (end - VIDEO) * BANK
+        if len(out) > room:
+            raise ValueError(f"the data before bank ${end:X} is {len(out) - room} bytes too long")
+        out += b"\xff" * (room - len(out)) + data
+    return out
 
 
 class Scene:
-    def __init__(self, shape):
+    def __init__(self, shape, bank):
+        """bank: gives the contents of a texture or creature bank by its number."""
         self.view = tables.View(shape)
-        walls, creatures, self.sheet, self.palette, self.hud = art()
-        self.banks = {}
-        for first, pictures in ((TEXTURES, walls), (CREATURES, creatures)):
-            data = by_columns(pictures)
-            for i in range(0, len(data), BANK):
-                self.banks[first + i // BANK] = np.frombuffer(data[i:i + BANK], np.uint8)
         self.sectors = pump_hall.build(lambda frame: word(CREATURES, frame))
-        self.picture = draw_spec.Picture(self.view, self.banks.__getitem__)
+        self.picture = draw_spec.Picture(self.view, bank)
         self.walker = portal.Walker(self.view, self.sectors, self.picture, lambda slot: word(TEXTURES, slot))
         self.cameras = pump_hall.camera()
 
@@ -86,7 +90,7 @@ class Scene:
         return out
 
 
-def pack_views(views):
+def pack_views(shape, views):
     """Directory of 4 bytes per view, then the views; none crosses a bank."""
     banks = [bytearray(len(views) * 4)]
     for i, (horizon, words) in enumerate(views):
@@ -95,30 +99,28 @@ def pack_views(views):
             raise ValueError(f"view {i} has {len(words)} words, over the 4 KB list")
         if len(banks[-1]) + len(data) > BANK:
             banks.append(bytearray())
-        at, bank = len(banks[-1]), VIEWS + len(banks) - 1
+        at, bank = len(banks[-1]), VIEWS[shape] + len(banks) - 1
         banks[0][i * 4:i * 4 + 4] = bytes((at & 255, at >> 8, bank, 0))
         banks[-1] += data
+    if len(banks) > VIEW_BANKS:
+        raise ValueError(f"the views need {len(banks)} banks, over the {VIEW_BANKS} there are")
     return b"".join(bytes(b) + b"\xff" * (BANK - len(b)) for b in banks)
-
-
-def image(scene, views):
-    """All banks from $41 up."""
-    out = bytearray(vidbank.build(scene.view.wide, scene.hud, scene.palette, scene.sheet))
-    for b in range(TEXTURES, VIEWS):
-        out += scene.banks[b].tobytes() if b in scene.banks else b"\xff" * BANK
-    return bytes(out) + pack_views(views)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("shape", choices=["tall", "wide"])
+    ap.add_argument("part", choices=["art", "tall", "wide"])
+    ap.add_argument("--art", help="the finished art banks")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args()
-    scene = Scene(a.shape)
-    views = scene.views()
     out = pathlib.Path(a.output)
-    out.write_bytes(image(scene, views))
-    out.with_suffix(".inc").write_text(f"VIEW_COUNT = {len(views)}\n")
+    if a.part == "art":
+        out.write_bytes(art_banks())
+        out.with_suffix(".inc").write_text(f"VIEW_COUNT = {len(pump_hall.camera())}\n")
+    else:
+        art = np.fromfile(a.art, np.uint8).reshape(-1, BANK)
+        data = pack_views(a.part, Scene(a.part, lambda n: art[n - VIDEO]).views())
+        out.write_bytes(data + b"\xff" * (VIEW_BANKS * BANK - len(data)))
 
 
 if __name__ == "__main__":
