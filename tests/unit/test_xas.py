@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Encodings are written out by hand from the published opcode table, so they do
+not share a source with the assembler's own tables."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "xas"))
+import xas  # noqa: E402
+
+CASES = """
+stop=00 nop=01 cache=02 lsr=03 rol=04 loop=3C plot=4C rpix=3D4C swap=4D color=4E cmode=3D4E
+not=4F merge=70 sbk=90 sex=95 asr=96 div2=3D96 ror=97 lob=9E fmult=9F lmult=3D9F hib=C0 getc=DF
+ramb=3EDF romb=3FDF getb=EF getbh=3DEF getbl=3EEF getbs=3FEF
+to_r3=13 with_r12=2C from_r7=B7 inc_r14=DE dec_r1=E1 jmp_r11=9B ljmp_r8=3D98 link_#4=94
+add_r5=55 add_#5=3E55 adc_r5=3D55 adc_#5=3F55 sub_r9=69 sub_#9=3E69 sbc_r9=3D69 cmp_r9=3F69
+and_r2=72 and_#15=3E7F bic_r2=3D72 bic_#2=3F72 or_r6=C6 or_#6=3EC6 xor_r6=3DC6 xor_#6=3FC6
+mult_r3=83 mult_#3=3E83 umult_r3=3D83 umult_#3=3F83
+stw_(r10)=3A stb_(r1)=3D31 ldw_(r11)=4B ldb_(r0)=3D40
+move_r2,r9=2912 moves_r2,r9=22B9 ibt_r4,#$7F=A47F ibt_r4,#-2=A4FE iwt_r15,#$1234=FF3412
+lm_r6,($1234)=3DF63412 sm_($1234),r6=3EF63412 lms_r6,($20)=3DA610 sms_($20),r6=3EA610
+""".split()
+
+
+def build(source):
+    text, errors = xas.assemble(source, "t")
+    if errors:
+        raise AssertionError(errors)
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d)
+        (d / "t.s").write_text(".setcpu \"65816\"\n.org $8000\n" + text)
+        (d / "c.cfg").write_text("MEMORY{M:start=$8000,size=$1000,file=%O;}SEGMENTS{CODE:load=M;}")
+        subprocess.run(["ca65", "-o", d / "t.o", d / "t.s"], check=True)
+        subprocess.run(["ld65", "-C", d / "c.cfg", "-o", d / "t.bin", d / "t.o"], check=True)
+        return (d / "t.bin").read_bytes()
+
+
+class Encoding(unittest.TestCase):
+    def test_every_form(self):
+        src, want = [], ""
+        for c in CASES:
+            text, code = c.rsplit("=", 1)
+            src.append("  " + text.replace("_", " ") + " ; xas:ok")
+            want += code
+        self.assertEqual(build("\n".join(src)).hex().upper(), want)
+
+    def test_all_mnemonics_covered(self):
+        seen = {c.split("=")[0].split("_")[0] for c in CASES}
+        self.assertEqual(xas.MNEMONICS - seen - set(xas.BRANCH) - {"alt1", "alt2", "alt3"}, set())
+
+    def test_branches(self):
+        for name, op in zip("bra bge blt bne beq bpl bmi bcc bcs bvc bvs".split(), range(5, 16)):
+            self.assertEqual(build(f"back: nop\n {name} back\n nop\n {name} fwd\n nop\nfwd: nop").hex(),
+                             f"01{op:02x}fd01{op:02x}010101")
+
+    def test_branch_range(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            build("back: nop\n .res 200,1\n bra back\n nop")
+
+
+class Lints(unittest.TestCase):
+    def bad(self, src, text):
+        _, errors = xas.assemble(src)
+        self.assertTrue(any(text in e for e in errors), (src, errors))
+
+    def good(self, src):
+        self.assertEqual(xas.assemble(src)[1], [])
+
+    def test_delay_slot(self):
+        self.bad("bra x\n iwt r1,#5", "delay slot")
+        self.bad("loop\n stb (r1)", "delay slot")
+        self.bad("iwt r15,#5\n add #3", "delay slot")
+        self.good("loop\n inc r1\n stb (r1)")
+        self.good("bra x\n stb (r1) ; xas:ok")
+
+    def test_cache_after_r14(self):
+        self.bad("iwt r14,#5\n nop\n cache", "CACHE")
+        self.bad("to r14\n merge\n cache", "CACHE")
+        self.bad("move r14,r1\n cache", "CACHE")
+        self.bad("with r1\n to r14\n cache", "CACHE")
+        self.good("iwt r14,#5\n" + " nop\n" * 7 + " cache")
+
+    def test_fmult_r4(self):
+        self.bad("to r4\n fmult", "r4")
+        self.bad("with r4\n lmult", "r4")
+        self.good("to r5\n fmult")
+
+    def test_operands(self):
+        self.bad("ldw (r12)", "not allowed")
+        self.bad("inc r15", "not allowed")
+        self.bad("and #0", "outside")
+        self.bad("cmp #3", "no immediate")
+        self.bad("link #5", "1-4")
+
+
+if __name__ == "__main__":
+    unittest.main()

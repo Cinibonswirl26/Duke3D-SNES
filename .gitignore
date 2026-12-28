@@ -1,0 +1,18 @@
+# Build output
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Data supplied by the player, and anything built from it. Never commit these.
+/user/
+*.grp
+*.GRP
+*.rff
+*.sfc
+*.smc
+*.srm
+*.SFC
+*.rar
+*.zip
+*.7z
