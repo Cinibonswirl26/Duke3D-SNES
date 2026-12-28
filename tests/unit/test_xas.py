@@ -88,8 +88,40 @@ class Lints(unittest.TestCase):
         self.good(define + " cache")                    # a definition does not run
         self.bad(define + " fetch\n cache", "CACHE")    # its use does
         self.good(define + " fetch\n" + " nop\n" * 7 + " cache")
-        self.bad(".macro m\n inc r14\n cache\n.endmacro", "CACHE")
+        self.bad(".macro m\n inc r14\n cache\n.endmacro\n m", "CACHE")
         self.bad(".macro jump\n loop\n.endmacro\n jump\n ibt r0,#1", "delay slot")
+
+    def test_macro_operands(self):
+        text = """.macro most reg, low
+  .local fine
+  cmp low                       ; low is named here, too
+  bge fine
+  nop
+  move reg,low
+fine:
+.endmacro
+start:
+@mine:
+  most r0,r7
+@on:  most r0,r8
+  bra @mine
+  nop
+"""
+        out, errors = xas.assemble(text)
+        self.assertEqual(errors, [])
+        self.assertEqual([out.count(line) for line in ("$27,$10", "$28,$10", "@most_fine_1:", "@most_fine_2:", "\n@on:")],
+                         [1] * 5)
+        self.bad(".macro one reg\n inc reg\n.endmacro\n one r1,r2", "1 operand")
+        self.bad(".macro again\n again\n.endmacro\n again", "uses itself")
+
+    def test_jump_by_loading_r15(self):
+        self.good("to r15\n ldw (r10)\n inc r10")
+        self.bad("to r15\n ldw (r10)\n iwt r1,#5", "delay slot")
+
+    def test_named_immediates(self):
+        out, _ = xas.assemble("add #SIZE-1")
+        self.assertIn(".byte 80+(SIZE-1)", out)
+        self.assertIn(".assert (SIZE-1) >= 0 && (SIZE-1) <= 15", out)
 
     def test_fmult_r4(self):
         self.bad("to r4\n fmult", "r4")

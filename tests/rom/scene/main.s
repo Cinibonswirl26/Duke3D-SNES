@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Fly along a prepared path through an original scene. Every view is a piece list
+; Fly along a prepared path through an original scene. Every view is a draw list
 ; in ROM, so this measures drawing without 3D geometry. Select changes the window
 ; shape; the walk goes on from the same place.
 ;

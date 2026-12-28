@@ -1,11 +1,11 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ; Objects in the world: flat pictures facing the viewer, scaled by distance.
 ;
-; When the piece list reaches a sprite, the open window of every column it
+; When the list reaches a sprite, the open window of every column it
 ; covers is exactly what can be seen of its sector, so that window is saved.
 ; Once all walls are drawn, sprites are drawn farthest first inside their windows.
 ;
-;   word 0  $8000
+;   word 0  address of do_sprite
 ;        1  x0 | n << 8
 ;        2  height of the top above the eye * 16
 ;        3  height of the bottom
@@ -18,11 +18,11 @@
 .p816
 .include "view.inc"
 .include "draw.inc"
-.export sprite_mark, draw_sprites
-.import next_piece
+.export do_sprite, draw_sprites
 
 .segment "GSU"
-sprite_mark:
+do_sprite:
+  inc r10
   lms r5,(V_SP)
   lms r4,(V_SW)
   from r10
@@ -42,19 +42,17 @@ sprite_mark:
   add r0
   add r0
   add r0
-  iwt r1,#COLS+5
+  iwt r1,#COLS+R_OPEN
   with r1
   add r0
   iwt r13,#@save
+  ibt r3,#16
 @save:
-  ldb (r1)
-  stb (r4)
+  ldw (r1)
+  stw (r4)
   inc r4
-  inc r1
-  ldb (r1)
-  stb (r4)
   with r1
-  add #15
+  add r3
   loop
   inc r4
   sms (V_SW),r4
@@ -62,8 +60,7 @@ sprite_mark:
   add #15
   with r10
   add #3
-  iwt r15,#next_piece
-  nop
+  next_command
 
 .align 16
 draw_sprites:

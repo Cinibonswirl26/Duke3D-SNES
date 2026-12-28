@@ -5,7 +5,8 @@
 Reads assembly that mixes GSU instructions with ordinary ca65 directives and
 writes ca65 source in which every GSU instruction has become .byte/.word data.
 Labels, expressions, segments and linking stay with ca65 and ld65, so GSU code
-and 65816 code share symbols.
+and 65816 code share symbols. Macros defined in the input are written out by xas
+and may take registers.
 
     xas.py input.gsu -o output.s
 
@@ -96,16 +97,18 @@ def strip_comment(line):
     return line, ""
 
 
-def nibble(text, low):
-    """A 4-bit immediate must be a literal so that its opcode is known now."""
+def nibble(text, low, base=0):
+    """An opcode byte that ends in a 4-bit immediate: a number, or ca65 lines that work
+    out an expression."""
     text = text.strip()
     try:
         v = int(text[1:], 16) if text.startswith("$") else int(text, 0)
     except ValueError:
-        raise XasError(f"'{text}' must be a plain number here")
+        return [f".byte {base}+({text})", f".assert ({text}) >= {low} && ({text}) <= 15, error, "
+                f"\"immediate is outside {low}-15\""]
     if not low <= v <= 15:
         raise XasError(f"immediate {v} is outside {low}-15")
-    return v
+    return [base + v]
 
 
 def encode(op, args):
@@ -130,7 +133,7 @@ def encode(op, args):
         if args[0].startswith("#"):
             if ip is None:
                 raise XasError(f"{op} has no immediate form")
-            code = ip + [base + nibble(args[0][1:], low)]
+            return ip + nibble(args[0][1:], low, base), len(ip) + 1
         else:
             code = rp + [base + reg(args[0], low)]
         return code, len(code)
@@ -147,10 +150,10 @@ def encode(op, args):
         need(1)
         if not args[0].startswith("#"):
             raise XasError("link takes an immediate 1-4")
-        v = nibble(args[0][1:], 1)
-        if v > 4:
+        v = args[0][1:].strip()
+        if v not in ("1", "2", "3", "4"):
             raise XasError("link takes an immediate 1-4")
-        return [0x90 + v], 1
+        return [0x90 + int(v)], 1
     if op == "ljmp":
         need(1)
         return [ALT1, 0x90 + reg(args[0], 8, 13)], 2
@@ -186,15 +189,12 @@ def encode(op, args):
 CYCLES_SKIP = 7   # CACHE must not run within this many cycles of an R14 change
 
 
-UNKNOWN = 99                    # no R14 change seen yet
-
-
 class Lint:
     """Straight-line checks for documented hazards."""
 
     def __init__(self):
         self.slot = None        # name of the jump whose delay slot comes next
-        self.since_r14 = UNKNOWN  # instructions since R14 last changed
+        self.since_r14 = CYCLES_SKIP      # instructions since R14 last changed
         self.dreg = 0
         self.with_pending = False
 
@@ -237,34 +237,80 @@ class Lint:
         elif op in ("from", "alt1", "alt2", "alt3") or op in BRANCH:
             pass
         else:
+            if self.dreg == 15:             # TO R15, then a load: a jump
+                self.slot = op
             self.dreg, self.with_pending = 0, False
         return [] if waived else problems
 
 
-    def expand(self, body):
-        """Carry on from the state a macro body ends in."""
-        if body.since_r14 >= UNKNOWN:
-            self.since_r14 += body.since_r14 - UNKNOWN
+class Macro:
+    """A ca65 macro, expanded here so that its parameters may be registers. Labels named
+    in .local become cheap local labels, which leave the caller's own @labels alone."""
+
+    def __init__(self, head):
+        name, _, params = head.partition(" ")
+        self.name, self.params = name.lower(), [p.strip() for p in params.split(",") if p.strip()]
+        self.lines, self.uses = [], 0
+
+    def expand(self, args):
+        if len(args) != len(self.params):
+            raise XasError(f"{self.name} takes {len(self.params)} operand(s), found {len(args)}")
+        self.uses += 1
+        swap = dict(zip(self.params, args))
+        out = []
+        for line in self.lines:
+            code, comment = strip_comment(line)
+            if code.split()[:1] == [".local"]:
+                swap.update({n.strip(): f"@{self.name}_{n.strip()}_{self.uses}"
+                             for n in code.split(None, 1)[1].split(",")})
+                continue
+            out.append(re.sub(r"(?<![\w@.])[A-Za-z_]\w*", lambda m: swap.get(m[0], m[0]), code) + comment)
+        return out
+
+
+def expand_macros(source, name):
+    """(line number, text) of the source with its own macros written out."""
+    macros, current, out, errors = {}, None, [], []
+
+    def put(no, raw, depth):
+        label, rest = LINE.match(strip_comment(raw)[0]).groups()
+        word = rest.split(None, 1)
+        macro = macros.get(word[0].lower()) if word else None
+        if macro is None:
+            out.append((no, raw))
+            return
+        if label is not None:
+            out.append((no, f"{label}:"))
+        if depth > 20:
+            raise XasError(f"{macro.name} uses itself")
+        for line in macro.expand(split_operands(word[1] if len(word) > 1 else "")):
+            put(no, line, depth + 1)
+
+    for no, raw in enumerate(source.splitlines(), 1):
+        word = strip_comment(raw)[0].split(None, 1)
+        op = word[0].lower() if word else ""
+        if op == ".macro":
+            current = Macro(word[1].strip())
+        elif op == ".endmacro":
+            macros[current.name], current = current, None
+        elif current:
+            current.lines.append(raw)
         else:
-            self.since_r14 = body.since_r14
-        self.slot, self.dreg, self.with_pending = body.slot, body.dreg, body.with_pending
+            try:
+                put(no, raw, 0)
+            except XasError as e:
+                errors.append(f"{name}:{no}: error: {e}")
+    return out, errors
 
 
 def assemble(source, name="<input>"):
-    out, errors, lint = [f"; generated by xas from {name}; do not edit"], [], Lint()
-    macros, outer = {}, None    # a macro body is checked by itself, then at each use
-    for no, raw in enumerate(source.splitlines(), 1):
+    lines, errors = expand_macros(source, name)
+    out, lint = [f"; generated by xas from {name}; do not edit"], Lint()
+    for no, raw in lines:
         code, comment = strip_comment(raw)
         label, rest = LINE.match(code).groups()
         word = rest.split(None, 1)
         op = word[0].lower() if word else ""
-        if op == ".macro":
-            outer, lint = lint, Lint()
-            macros[word[1].split()[0].lower()] = lint
-        elif op == ".endmacro":
-            lint = outer
-        elif op in macros:
-            lint.expand(macros[op])
         if op not in MNEMONICS or re.match(r"^\S+\s*(=|:=)", rest):
             out.append(raw)
             if label is not None:

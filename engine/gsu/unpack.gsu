@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Copy one prepared view from ROM to the piece list. Stands in for the 3D
+; Copy one prepared view from ROM to the draw list. Stands in for the 3D
 ; geometry stage, which will write the same list. Views start in bank VIEW_BANK
 ; with a directory: 4 bytes per view, address then bank. A view is its length in
 ; words, the horizon row plus 1, then the list.

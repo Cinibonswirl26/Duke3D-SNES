@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""M2: walls, floors and sprites drawn by the GSU against the reference renderer.
+"""Walls, floors and sprites drawn by the GSU against the reference renderer.
 
-  * every view on the camera path, and random piece lists, byte for byte
+  * every view on the camera path, and random draw lists, byte for byte
   * the same path as a player would see it, on screen, in five emulators, in each
     shape and with Select pressed at random moments
   * what a wall pixel and a wall column cost, charging for RAM reads
@@ -41,6 +41,7 @@ class Rom:
     def __init__(self, shape, views=None):
         self.path, self.first = ROOT / "build/scene.sfc", build.VIEWS[shape]
         self.data = np.fromfile(self.path, np.uint8)
+        self.address = build.command_addresses(shape)
         if views:
             packed = np.frombuffer(build.pack_views(shape, views), np.uint8)
             at = self.first * build.BANK
@@ -57,11 +58,12 @@ class Rom:
         return self.data[n * build.BANK:(n + 1) * build.BANK]
 
     def view(self, i):
-        """(horizon row, piece list) as stored in the ROM."""
+        """(horizon row, draw list) as stored in the ROM."""
         at = self.bank(self.first)[i * 4:i * 4 + 3]
         words = self.bank(int(at[2]))[(int(at[0]) | int(at[1]) << 8) - 0x8000:]
         n, horizon = words[:4].view("<u2")
-        return int(horizon) - 1, [int(w) for w in words[4:4 + 2 * int(n)].view("<u2")]
+        words = [int(w) for w in words[4:4 + 2 * int(n)].view("<u2")]
+        return int(horizon) - 1, draw_spec.unpack(words, self.address)
 
 
 def reference(shape, first, count, rom=None):
@@ -69,9 +71,10 @@ def reference(shape, first, count, rom=None):
     rom, out = rom or Rom(shape), []
     spec = draw_spec.Picture(tables.View(shape), rom.bank)
     for i in range(first, first + count):
-        horizon, words = rom.view(i)
-        out.append(dict(want=spec.draw(horizon, words).copy(), words=len(words), kinds=dict(spec.kinds),
-                        gaps=int((spec.painted[1:] != 1).sum()), **spec.count))
+        horizon, commands = rom.view(i)
+        out.append(dict(want=spec.draw(horizon, commands).copy(), kinds=dict(spec.kinds),
+                        gaps=int((spec.painted[1:] != 1).sum()),
+                        drawn=((spec.painted > 0) | spec.sprited)[1:], **spec.count))
     return out
 
 
@@ -115,7 +118,7 @@ def compare(shape, first, count):
     out, bus = draw(shape, Rom(shape), first, count, PATH[shape][first:first + count])
     wrong = [(first + i, int((o["got"] != o["want"]).sum()), o["gaps"]) for i, o in enumerate(out)
              if o["gaps"] or not np.array_equal(o["got"], o["want"])]
-    return wrong, bus, [{k: v for k, v in o.items() if k not in ("got", "want")} for o in out]
+    return wrong, bus, [{k: v for k, v in o.items() if k not in ("got", "want", "drawn")} for o in out]
 
 
 def draw_list(shape, views, name):
@@ -129,62 +132,159 @@ def random_list(view, rng):
     """Any legal list: windows that narrow in random steps, and sprites between them."""
     horizon, out = rng.randint(10, view.h - 10), []
     word = lambda bank0, slots: build.word(bank0, rng.randrange(slots))        # noqa: E731
+    some32 = lambda: (rng.randrange(65536), rng.randrange(65536))              # noqa: E731
+
+    def heights():
+        return [h & 0xFFFF for h in sorted((rng.choice([rng.randint(-6000, 6000), rng.randint(-600, 600)])
+                                            for _ in "ab"), reverse=True)]
+
+    def lines(n):
+        """Two rows, 16.16, that move by any amount along the piece."""
+        out = []
+        for _ in "ab":
+            a, b = (rng.choice([rng.uniform(-3000, 3000), rng.uniform(-20, view.h + 20)]) for _ in "ab")
+            out += [*portal.fixed(a), *portal.fixed((b - a) / n * rng.choice([1, 0.1, 0]))]
+        return out
+
     for layer in range(rng.randint(1, 4)):
         x = 0
         while x < view.w:
             n = rng.choice([1, 2, rng.randint(1, view.w), rng.randint(1, 24)])
             n = min(n, view.w - x)
-            s0, s1 = (int(2 ** rng.uniform(7.1, 14.99)) << 16 for _ in "ab")
-            ds = (s1 - s0) // max(1, n) & 0xFFFFFFFF
-            heights = sorted((rng.choice([rng.randint(-6000, 6000), rng.randint(-600, 600)])
-                              for _ in range(4)), reverse=True)
-            if rng.random() < 0.4:
-                heights[1] = heights[2] = heights[3]            # solid
-            if rng.random() < 0.1:
-                heights[0] = heights[1] = 32767                 # no ceiling
-            planes = [rng.choice([0, (rng.randrange(8) - 16 * rng.randrange(7)) & 255 |
-                                  tables.page(rng.randrange(tables.WATER + tables.WATER_PHASES), x & 1) << 8])
-                      for _ in "ab"]
-            w = [1, x | n << 8, s0 & 65535, s0 >> 16, ds & 65535, *(h & 65535 for h in heights),
-                 ds >> 16, *planes]
-            if rng.random() < 0.85:
-                w += [1, *(rng.randrange(65536) for _ in range(4))]
-                for _ in "ab":
-                    w += [0] if rng.random() < 0.3 else [
-                        word(build.TEXTURES, 12), rng.randrange(8) << 10 | rng.randrange(1024),
-                        rng.randrange(256) << 8 | horizon + 1]
+            s0, s1 = (int(2 ** rng.uniform(7.1, 14.99)) for _ in "ab")
+            scale = (*portal.fixed(s0), *portal.fixed((s1 - s0) / max(1, n)))
+            sides = rng.choice(["solid", "top bottom", "top bottom", "top", "bottom"]).split()
+            sloped = [rng.random() < 0.4 for _ in sides]
+            walls = rng.random() < 0.85
+            if walls:
+                out.append(("wall", x | n << 8, *scale, *some32(), *some32()))
+            elif all(sloped) and rng.random() < 0.5:
+                out.append(("bare", x | n << 8))
             else:
-                w += [0]
-            out += w
+                out.append(("plain", x | n << 8, *scale))
+            parts = []
+            for side, slope in zip(sides, sloped):
+                if slope:
+                    out.append((side.replace("solid", "top") + "_lines", *lines(n)))
+                    out += [("close",)] * (side == "solid")
+                else:
+                    out.append((side, *heights()))
+                parts += [["ceiling", "upper"], ["floor", "lower"], ["ceiling", "upper", "floor"]][
+                    ("top", "bottom", "solid").index(side)]
+            for part in parts:
+                if rng.random() < 0.15:
+                    continue                                    # nothing has to be drawn
+                if part in ("ceiling", "floor"):
+                    colour = (rng.randrange(8) - 16 * rng.randrange(7)) & 255
+                    page = tables.page(rng.randrange(tables.WATER + tables.WATER_PHASES), x & 1)
+                    out.append((part, colour | page << 8))
+                elif walls:
+                    k = rng.choice([16384, 2048 << rng.randrange(4), rng.randint(2048, 32767)])
+                    out.append((part, rng.randrange(8) << view.light_shift | rng.randrange(64),
+                                rng.randrange(256) << 8 | horizon + 1, k, min(32767, (1 << 26) // k),
+                                word(build.TEXTURES, 12)))
             x += n
         for _ in range(rng.randint(0, 3)):
             x = rng.randrange(view.w)
             top = rng.randint(-2000, 4000)
-            out += [0x8000, x | rng.randint(1, view.w - x) << 8, top & 65535,
-                    top - rng.randint(0, 3000) & 65535, int(2 ** rng.uniform(7.1, 14.99)),
-                    rng.randint(1, 3000), rng.randrange(16384), rng.randint(1, 3000),
-                    word(build.CREATURES, 6), rng.randint(1, 8)]
-    return horizon + 1, out + [0]
+            out.append(("sprite", x | rng.randint(1, view.w - x) << 8, top & 65535,
+                        top - rng.randint(0, 3000) & 65535, int(2 ** rng.uniform(7.1, 14.99)),
+                        rng.randint(1, 3000), rng.randrange(16384), rng.randint(1, 3000),
+                        word(build.CREATURES, 6), rng.randint(1, 8)))
+    return horizon + 1, out
 
 
 def compare_random(shape, seed):
     rng = random.Random(seed)
     views = [random_list(tables.View(shape), rng) for _ in range(RANDOM_VIEWS)]
-    out = draw_list(shape, views, "random")
-    return [(i, int((o["got"] != o["want"])[mask].sum())) for i, o in enumerate(out)
-            for mask in [o["want"] != 0] if (o["got"] != o["want"])[mask].any()]
+    return wrong_pixels(draw_list(shape, views, "random"))
+
+
+def wrong_pixels(out):
+    """[(view, wrong pixels)]. What a list leaves undrawn must still hold the picture that was
+    drawn in the same buffer two views before."""
+    counts = [((o["got"] != np.where(o["drawn"], o["want"], out[i - 2]["got"] if i > 1 else o["got"])).sum())
+              for i, o in enumerate(out)]
+    return [(i, int(n)) for i, n in enumerate(counts) if n]
+
+
+# --- cost of setting up a piece -----------------------------------------------
+# How often each kind of piece is drawn in converted levels, in percent: the walls of an
+# opening, then the strips that show. "lines" and "_lines" mean sloping edges.
+MIX = [(29, "solid"), (7, "solid_lines"), (13, "bottom"), (12, "bottom lower"), (11, "top bottom"),
+       (5, "top bottom upper"), (5, "bottom_lines"), (4, "top bottom upper lower"), (4, "bottom_lines lower"),
+       (3, "top bottom lower"), (2, "top"), (2, "top upper"), (1, "top_lines bottom"),
+       (1, "top_lines bottom_lines"), (1, "top_lines bottom_lines upper lower")]
+SETUP_LIMIT = 3000
+
+
+def mixed_piece(view, kind, x, n, rng):
+    """One piece of a kind in MIX with flat scale, so that both halves of it cost the same."""
+    kind, horizon = kind.split(), view.h // 2 + 1
+    s, k = int(2 ** rng.uniform(9, 14)), rng.choice([4096, 8192, 16384, 16384, 24576, 32767])
+    head = (x | n << 8, *portal.fixed(s), 0, 0)
+    steps = [part for part in kind if part in ("upper", "lower")]
+    solid = kind[0].startswith("solid")
+    needs_s = steps or solid or any(edge in ("top", "bottom") for edge in kind)
+    out = [("wall", *head, *(rng.randrange(65536) for _ in "ab"), 0, 0) if solid or steps else
+           ("plain", *head) if needs_s else ("bare", head[0])]
+    rows = sorted(rng.randint(1, view.h) for _ in range(4))
+    heights = [round((horizon - r) * 65536 / s) & 0xFFFF for r in rows]
+    line = lambda r: (0x8000, r, 0, 0)                                          # noqa: E731
+    fills = []
+    if solid:
+        if kind[0] == "solid":
+            out.append(("solid", heights[0], heights[3]))
+        else:
+            out += [("top_lines", *line(rows[0]), *line(rows[3])), ("close",)]
+        fills, steps = ["ceiling", "floor"], ["upper"]
+    for edge, i, plane in (("top", 0, "ceiling"), ("bottom", 2, "floor")):
+        if edge in kind:
+            out.append((edge, *heights[i:i + 2]))
+        elif edge + "_lines" in kind:
+            out.append((edge + "_lines", *line(rows[i]), *line(rows[i + 1])))
+        else:
+            continue
+        fills.append(plane)
+    out += [(plane, tables.page(5, x & 1) << 8) for plane in fills]
+    tex = build.word(build.TEXTURES, rng.randrange(12))
+    out += [(step, rng.randrange(2) << view.light_shift | rng.randrange(64), rng.randrange(256) << 8 | horizon,
+             k, min(32767, (1 << 26) // k), tex) for step in steps]
+    return out
+
+
+def setup_cost(shape):
+    """Clocks to set up a piece, over the mix: the same picture drawn in pieces of 8 columns and
+    again with every piece cut in half. Loading code is included, if there is any."""
+    view, rng = tables.View(shape), random.Random(3)
+    kinds = [kind for share, kind in MIX for _ in range(share)]
+    rng.shuffle(kinds)
+    views, count = [], view.w // 8
+    for i in range(0, len(kinds) - count + 1, count):
+        for cut in (1, 2):
+            pieces = random.Random(i)
+            commands = []
+            for j, kind in enumerate(kinds[i:i + count]):
+                state = pieces.getstate()
+                for half in range(cut):
+                    pieces.setstate(state)
+                    commands += mixed_piece(view, kind, j * 8 + half * 8 // cut, 8 // cut, pieces)
+            views.append((view.h // 2 + 1, commands))
+    out = draw_list(shape, views, "setup")
+    if wrong := wrong_pixels(out):
+        raise RuntimeError(f"wrong pixels in the set-up lists: {wrong}")
+    return [(b["draw"] - a["draw"]) / (b["pieces"] - a["pieces"]) for a, b in zip(out[::2], out[1::2])]
 
 
 # --- cost of a wall -----------------------------------------------------------
-# The goal of M2 was 400 for both. The wide shape misses it; 410 only stops it getting worse.
-COLUMN_LIMIT = dict(tall=400, wide=410)
+COLUMN_LIMIT = dict(tall=450, wide=460)      # with any texture scale; M2 could do only one
 
 
 def wall(view, s, rows, v_eye, n=None):
     """A flat solid wall about `rows` high around the horizon, n columns wide."""
     h = rows * 32768 // s
-    return view.h // 2 + 1, [1, (n or view.w) << 8, 0, s, 0, h, -h & 65535, -h & 65535, -h & 65535, 0, 0, 0,
-                             1, 0, 0, 0, 0, build.word(build.TEXTURES, 0), 0, v_eye << 8 | view.h // 2 + 1, 0, 0]
+    return view.h // 2 + 1, [("wall", (n or view.w) << 8, 0, s, 0, 0, 0, 0, 0, 0), ("solid", h, -h & 65535),
+                             ("upper", 0, v_eye << 8 | view.h // 2 + 1, 16384, 4096, build.word(build.TEXTURES, 0))]
 
 
 def wall_costs(shape):
@@ -372,6 +472,7 @@ class Draw(unittest.TestCase):
             jobs[s, "path 2"] = (compare, s, half, VIEWS - half)
             jobs[s, "random"] = (compare_random, s, 1)
             jobs[s, "cost"] = (wall_costs, s)
+            jobs[s, "setup"] = (setup_cost, s)
             jobs[s, "enemy"] = (enemy_size, s, 8)
         for s in (*SHAPES, "both"):
             for core, cost in CORES.items():
@@ -430,6 +531,12 @@ class Draw(unittest.TestCase):
                   file=sys.stderr)
             self.assertLessEqual(pixel, 11.5)
             self.assertLessEqual(mean, COLUMN_LIMIT[s])
+        self.each(test)
+
+    def test_setup_cost(self):
+        def test(s, got):
+            print(f"{s}: {np.mean(got('setup')):.0f} clocks to set up a piece", file=sys.stderr)
+            self.assertLessEqual(np.mean(got("setup")), SETUP_LIMIT)
         self.each(test)
 
     def test_enemy_is_readable_at_a_distance(self):

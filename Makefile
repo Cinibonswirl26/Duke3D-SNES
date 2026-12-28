@@ -59,7 +59,7 @@ $(B)/display.sfc: $(B)/display.bin $(B)/tall/pattern.img $(B)/wide/pattern.img $
 CONTENT := $(wildcard content/original/gen/*.py) tools/tables.py tools/portal.py tools/draw_spec.py tools/vidbank.py
 $(B)/scene/art.bin $(B)/scene/art.inc &: $(CONTENT) | $(B)/scene
 	$(PY) content/original/gen/build.py art -o $(B)/scene/art.bin
-$(B)/scene/tall.bin $(B)/scene/wide.bin: $(B)/scene/%.bin: $(CONTENT) $(B)/scene/art.bin
+$(B)/scene/tall.bin $(B)/scene/wide.bin: $(B)/scene/%.bin: $(CONTENT) $(B)/scene/art.bin $(B)/%/draw.img
 	$(PY) content/original/gen/build.py $* --art $(B)/scene/art.bin -o $@
 $(B)/scene/main.o: tests/rom/scene/main.s engine/include/snes.inc engine/include/view.inc engine/include/jobs.inc $(B)/scene/art.inc
 	$(CA) -I $(B)/scene -o $@ $<

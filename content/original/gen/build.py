@@ -66,15 +66,15 @@ class Scene:
         self.view = tables.View(shape)
         self.sectors = pump_hall.build(lambda frame: word(CREATURES, frame))
         self.picture = draw_spec.Picture(self.view, bank)
-        self.walker = portal.Walker(self.view, self.sectors, self.picture, lambda slot: word(TEXTURES, slot))
+        self.walker = portal.Walker(self.view, self.sectors, self.picture, lambda slot: (word(TEXTURES, slot), 1.0))
         self.cameras = pump_hall.camera()
 
     def draw(self, x, y, angle, phase=0, eye=None):
-        """Return (horizon + 1, word list); the picture is in self.picture."""
+        """Return (horizon + 1, draw list); the picture is in self.picture."""
         home = next(s for s in self.sectors if portal.contains(s, x, y))
         eye = home.floor + pump_hall.EYE if eye is None else eye
-        words = self.walker.walk(x, y, eye, angle, self.view.h // 2, phase)
-        return self.view.h // 2 + 1, words
+        commands = self.walker.walk(x, y, eye, angle, self.view.h // 2, phase)
+        return self.view.h // 2 + 1, commands
 
     def views(self):
         """Every view on the camera path, with the eye height smoothed over steps."""
@@ -85,18 +85,24 @@ class Scene:
             eye = target if eye is None else eye + (target - eye) * 0.35
             out.append(self.draw(x, y, a, i // 3, eye))
             used = self.picture.count
-            if used["sprites"] > 32 or used["sprite_columns"] > 680:
+            if used["sprite"] > 32 or used["sprite_columns"] > 680:
                 raise ValueError(f"view {i} has more sprites than the GSU has room for")
         return out
 
 
+def command_addresses(shape):
+    """Where the routine of each command is, from the linked GSU image."""
+    labels = (HERE.parents[2] / f"build/{shape}/draw.lbl").read_text().split()
+    at = {name[1:]: int(a, 16) & 0xFFFF for a, name in zip(labels[1::3], labels[2::3])}
+    return {name: at["do_" + name] for name in draw_spec.COMMANDS}
+
+
 def pack_views(shape, views):
     """Directory of 4 bytes per view, then the views; none crosses a bank."""
-    banks = [bytearray(len(views) * 4)]
-    for i, (horizon, words) in enumerate(views):
+    banks, address = [bytearray(len(views) * 4)], command_addresses(shape)
+    for i, (horizon, commands) in enumerate(views):
+        words = draw_spec.pack(commands, address)
         data = np.array([len(words), horizon, *words], "<u2").tobytes()
-        if len(words) * 2 > 4096:
-            raise ValueError(f"view {i} has {len(words)} words, over the 4 KB list")
         if len(banks[-1]) + len(data) > BANK:
             banks.append(bytearray())
         at, bank = BANK + len(banks[-1]), VIEWS[shape] + len(banks) - 1

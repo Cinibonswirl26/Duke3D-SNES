@@ -32,14 +32,14 @@ class View:
         rows = 2 if self.wide else 1                    # scanlines per picture row
         self.fy = self.fx * 2 * PIXEL_ASPECT / rows     # each column is 2 dots wide
         self.step_x, self.step_y = (1, 128) if self.wide else (128, 1)
-        self.shade_shift = 10 if self.wide else 9
+        self.light_shift = 12 if self.wide else 11      # LIGHT_SHIFT in draw.inc
 
     def scale(self, depth):
         return 4096 * self.fy / depth
 
     @property
     def shade_depth(self):      # each this much depth darkens by one step
-        return (1 << self.shade_shift) * self.fy / 256
+        return (1 << self.light_shift - 2) * self.fy / 256
 
 
 def recip():

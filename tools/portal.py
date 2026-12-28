@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Turn a small sector map and a camera into the piece list that the GSU draws.
+"""Turn a small sector map and a camera into the draw list that the GSU draws.
 
 This is the host-side stand-in for the 3D geometry stage (milestone M4). Sectors
 are convex polygons with corners listed clockwise. Walls shared by two sectors
@@ -71,22 +71,25 @@ def fixed(v):
 
 
 class Walker:
-    def __init__(self, view, sectors, picture, texture_word):
-        """texture_word: function slot -> slot << 12 | bank, as used in the list."""
-        self.view, self.sectors, self.pic, self.tex = view, sectors, picture, texture_word
+    def __init__(self, view, sectors, picture, texture):
+        """texture: function slot -> (slot << 12 | bank, texels per unit of height)."""
+        self.view, self.sectors, self.pic, self.texture = view, sectors, picture, texture
         self.out = []
+
+    def put(self, *command):
+        self.out.append(command)
+        self.pic.run(command)
 
     def walk(self, x, y, eye, angle, horizon, phase=0):
         """Return the list for a camera; the picture object is left fully drawn."""
         self.x, self.y, self.eye, self.phase = x, y, eye, phase
         self.cos, self.sin = math.cos(angle), math.sin(angle)
-        self.out, self.saved = [], []
+        self.out = []
         self.pic.clear(horizon)
         home = next(s for s in self.sectors if contains(s, x, y))
         self.visit(home, 0, self.view.w, 0, None)
-        for s in reversed(self.saved):
-            self.pic.sprite(*s)
-        return self.out + [0]
+        self.pic.draw_sprites()
+        return self.out
 
     def camera(self, p):
         dx, dy = p[0] - self.x, p[1] - self.y
@@ -145,8 +148,8 @@ class Walker:
         if x1 <= x0:
             return []
         ds = (s1 - s0) / (sx1 - sx0)
-        org = ua if s0 >= s1 else ub                # measure u from the nearer end
-        uz0, uz1 = (ua - org) * s0 / 32, (ub - org) * s1 / 32
+        org = math.floor(ua if s0 >= s1 else ub)    # measure u from the nearer end
+        uz0, uz1 = (ua - org) * s0 / 64, (ub - org) * s1 / 64
         duz = (uz1 - uz0) / (sx1 - sx0)
         at = lambda x: s0 + ds * (x + 0.5 - sx0)                        # noqa: E731
         near_cols = [x for x in range(x0, x1) if at(x) > MAX_SCALE]
@@ -179,30 +182,35 @@ class Walker:
                 upper = (sec.lintel, other.ceiling)         # pegged to the opening
             if bottom > floor:
                 lower = (sec.step, other.floor)
-            far = min(s, s + ds * (x1 - x0 - 1)) >= 256
-            if far and top == ceiling and self.flat(other, True, x0) == ceiling_word:
-                ceiling = top = 32767                       # the same ceiling goes on
-                ceiling_word = 0
-            if far and bottom == floor and self.flat(other, False, x0) == floor_word:
-                floor = bottom = -32768
+            if top == ceiling and self.flat(other, True, x0) == ceiling_word:
+                ceiling_word = 0                            # the same ceiling goes on
+            if bottom == floor and self.flat(other, False, x0) == floor_word:
                 floor_word = 0
-        w = [1, x0 | (x1 - x0) << 8, *fixed(s), fixed(ds)[0]]
-        w += [h & 0xFFFF for h in (ceiling, top, bottom, floor)]
-        w += [fixed(ds)[1], ceiling_word, floor_word]
+            if not (ceiling_word or floor_word):
+                return
+        columns, scale = x0 | (x1 - x0) << 8, (*fixed(s), *fixed(ds))
         if upper or lower:
-            w += [1, *fixed(uz), *fixed(duz)]
-            for part in (upper, lower):
-                if not part:
-                    w.append(0)
-                    continue
-                slot, peg = part
-                v_eye = int(round(4 * (peg - eye))) & 0xFF
-                w += [self.tex(slot), sec.light << 10 | int(round(16 * u_org)) & 0x3FF,
-                      v_eye << 8 | self.pic.horizon]
+            self.put("wall", columns, *scale, *fixed(uz), *fixed(duz))
         else:
-            w.append(0)
-        self.out += w
-        self.pic.wall_piece(w)
+            self.put("plain", columns, *scale)
+        if other is None:
+            self.put("solid", ceiling & 0xFFFF, floor & 0xFFFF)
+        if other and ceiling_word:
+            self.put("top", ceiling & 0xFFFF, top & 0xFFFF)
+        if other and floor_word:
+            self.put("bottom", bottom & 0xFFFF, floor & 0xFFFF)
+        if ceiling_word:
+            self.put("ceiling", ceiling_word)
+        if floor_word:
+            self.put("floor", floor_word)
+        for name, part in (("upper", upper), ("lower", lower)):
+            if part:
+                slot, peg = part
+                word, texels = self.texture(slot)
+                k = round(texels * 16384)
+                v_eye = int(round(4 * (peg - eye) * texels)) & 0xFF
+                self.put(name, sec.light << self.view.light_shift | u_org & 63,
+                         v_eye << 8 | self.pic.horizon, k, min(32767, (1 << 26) // k), word)
 
     def sprites(self, sector, wx0, wx1):
         v, todo = self.view, []
@@ -222,8 +230,6 @@ class Walker:
             step = sp["texels"][1] / sp["height"] * z / v.fy
             shade = min(7, sector.light + int(z / v.shade_depth)) + 1
             base = sp.get("base", sector.floor) - self.eye
-            w = [0x8000, x0 | (x1 - x0) << 8, int(16 * (base + sp["height"])) & 0xFFFF,
-                 int(16 * base) & 0xFFFF, s, max(1, int(step * 256)),
-                 int((x0 + 0.5 - sx0) * du * 256), int(du * 256), sp["tex"], shade]
-            self.out += w
-            self.saved.append(self.pic.save_window(w))
+            self.put("sprite", x0 | (x1 - x0) << 8, int(16 * (base + sp["height"])) & 0xFFFF,
+                     int(16 * base) & 0xFFFF, s, max(1, int(step * 256)),
+                     int((x0 + 0.5 - sx0) * du * 256), int(du * 256), sp["tex"], shade)
