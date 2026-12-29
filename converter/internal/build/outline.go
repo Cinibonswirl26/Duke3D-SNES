@@ -115,21 +115,40 @@ func between(a, b, c cells.Corner) bool {
 // that run out and straight back, and joins what lies on both sides of them.
 func (g *geometry) cut() {
 	m := g.m
-	on := make([]map[cells.Corner]bool, len(m.Walls)) // corners on each wall
-	corners := make([][]cells.Corner, len(m.Sectors))
-	known := make([]map[cells.Corner]bool, len(m.Sectors))
-	learn := func(room int, c cells.Corner) {
+	// Corners have numbers here: many walls on one line have many corners on them.
+	numbers, places := map[cells.Corner]int32{}, []cells.Corner(nil)
+	on := make([]map[int32]bool, len(m.Walls)) // corners on each wall
+	corners := make([][]int32, len(m.Sectors))
+	known := make([]map[int32]bool, len(m.Sectors))
+	learn := func(room int, c int32) {
 		if known[room] == nil {
-			known[room] = map[cells.Corner]bool{}
+			known[room] = map[int32]bool{}
 		}
 		if !known[room][c] {
 			known[room][c] = true
 			corners[room] = append(corners[room], c)
 		}
 	}
+	// Rooms next to one that counts are laid out too, as their walls lie on its walls.
+	wanted := make([]bool, len(m.Sectors))
+	for i, r := range g.owner {
+		if g.counts(r) {
+			wanted[r] = true
+			if o := g.other[i]; o != none {
+				wanted[g.owner[o]] = true
+			}
+		}
+	}
 	var walls []int
 	for i := range m.Walls {
-		learn(g.owner[i], g.corner[i])
+		if wanted[g.owner[i]] {
+			n, ok := numbers[g.corner[i]]
+			if !ok {
+				n = int32(len(places))
+				numbers[g.corner[i]], places = n, append(places, g.corner[i])
+			}
+			learn(g.owner[i], n)
+		}
 		if g.counts(g.owner[i]) {
 			walls = append(walls, i)
 		}
@@ -144,7 +163,7 @@ func (g *geometry) cut() {
 			}
 			for _, r := range rooms {
 				for _, c := range corners[r] {
-					if on[i][c] || !between(g.corner[i], end(i), c) {
+					if on[i][c] || !between(g.corner[i], end(i), places[c]) {
 						continue
 					}
 					for _, k := range []int{i, g.other[i]} {
@@ -152,7 +171,7 @@ func (g *geometry) cut() {
 							continue
 						}
 						if on[k] == nil {
-							on[k] = map[cells.Corner]bool{}
+							on[k] = map[int32]bool{}
 						}
 						on[k][c] = true
 						learn(g.owner[k], c)
@@ -163,12 +182,22 @@ func (g *geometry) cut() {
 		}
 	}
 	first := make([]int, len(m.Walls)+1)
+	count := 0
+	for i := range m.Walls {
+		if wanted[g.owner[i]] {
+			count += len(on[i]) + 1
+		}
+	}
+	g.segments = make([]segment, 0, count)
 	for i := range m.Walls {
 		first[i] = len(g.segments)
+		if !wanted[g.owner[i]] {
+			continue
+		}
 		a, b := g.corner[i], end(i)
 		ends := []cells.Corner{a, b}
 		for c := range on[i] {
-			ends = append(ends, c)
+			ends = append(ends, places[c])
 		}
 		// how far along the wall, measured on its longer axis when the level starts
 		far := func(c cells.Corner) int64 {
@@ -188,7 +217,7 @@ func (g *geometry) cut() {
 	}
 	first[len(m.Walls)] = len(g.segments)
 	for i := range m.Walls {
-		if o := g.other[i]; o != none {
+		if o := g.other[i]; o != none && wanted[g.owner[o]] {
 			for n := first[i]; n < first[i+1]; n++ {
 				g.segments[n].other = first[o+1] - 1 - (n - first[i])
 			}
@@ -204,8 +233,9 @@ func (g *geometry) cut() {
 		if !g.counts(r) {
 			continue
 		}
-		var edges []cells.Edge
-		for n := first[s.FirstWall]; n < first[int(s.FirstWall)+int(s.Walls)]; n++ {
+		from, to := first[s.FirstWall], first[int(s.FirstWall)+int(s.Walls)]
+		edges := make([]cells.Edge, 0, to-from)
+		for n := from; n < to; n++ {
 			if !g.segments[n].gone {
 				edges = append(edges, g.segments[n].edge)
 			}
@@ -215,7 +245,7 @@ func (g *geometry) cut() {
 			g.of[r] = append(g.of[r], e.Wall)
 		}
 		for _, pair := range gone {
-			g.drop(pair[0].Wall, pair[1].Wall)
+			g.drop(pair[0], pair[1])
 		}
 	}
 }

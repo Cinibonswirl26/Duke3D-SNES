@@ -94,22 +94,34 @@ func touch(a, b, c, d Point) bool {
 }
 
 // Unfold drops edges that run out and straight back. It returns the ones that stay and the
-// pairs that went. The edges must already be cut wherever a corner lies on them.
-func Unfold(edges []Edge) (stay []Edge, gone [][2]Edge) {
-	waiting := map[[2]Corner][]int{} // edges that have no opposite yet
+// walls of the pairs that went. The edges must already be cut wherever a corner lies on them.
+func Unfold(edges []Edge) (stay []Edge, gone [][2]int) {
+	numbers := map[Corner]int{}
+	number := func(c Corner) int {
+		n, ok := numbers[c]
+		if !ok {
+			n = len(numbers)
+			numbers[c] = n
+		}
+		return n
+	}
+	waiting := map[[2]int]int{} // the last edge that has no opposite yet, plus 1
+	before := make([]int, len(edges))
 	dead := make([]bool, len(edges))
+	left := len(edges)
 	for i, e := range edges {
-		back := waiting[[2]Corner{e.To, e.From}]
-		if n := len(back); n > 0 {
-			j := back[n-1]
-			waiting[[2]Corner{e.To, e.From}] = back[:n-1]
+		from, to := number(e.From), number(e.To)
+		if j := waiting[[2]int{to, from}] - 1; j >= 0 {
+			waiting[[2]int{to, from}] = before[j]
 			dead[i], dead[j] = true, true
-			gone = append(gone, [2]Edge{edges[j], e})
+			gone = append(gone, [2]int{edges[j].Wall, e.Wall})
+			left -= 2
 			continue
 		}
-		key := [2]Corner{e.From, e.To}
-		waiting[key] = append(waiting[key], i)
+		before[i] = waiting[[2]int{from, to}]
+		waiting[[2]int{from, to}] = i + 1
 	}
+	stay = make([]Edge, 0, left)
 	for i, e := range edges {
 		if !dead[i] {
 			stay = append(stay, e)
@@ -278,7 +290,9 @@ func triangulate(outline []Edge) []Edge {
 	slices.SortStableFunc(all, func(p, q candidate) int { return cmp.Compare(p.size, q.size) })
 	var cuts []Edge
 	possible := func(c Edge) bool {
-		if slices.ContainsFunc(lines, func(e Edge) bool { return meet(c, e, n) }) {
+		if i := slices.IndexFunc(lines, func(e Edge) bool { return meet(c, e, n) }); i >= 0 {
+			// It is probably in the way of the next one, too. The outline of a large room hardly ever is.
+			lines[0], lines[i] = lines[i], lines[0]
 			return false
 		}
 		for k := range n {

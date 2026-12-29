@@ -90,7 +90,7 @@ func TestUnfold(t *testing.T) {
 	// a door leaf that is stored folded onto itself: out from the corner at 40, 40 and back
 	folded := ring(0, 0, 0, 0, 40, 40, 40, 70, 40, 40, 40, 40, 0)
 	stay, gone := Unfold(folded)
-	if len(stay) != 4 || len(gone) != 1 || gone[0][0].Wall != 2 || gone[0][1].Wall != 3 {
+	if len(stay) != 4 || len(gone) != 1 || gone[0][0] != 2 || gone[0][1] != 3 {
 		t.Fatalf("%d edges stay, %v went", len(stay), gone)
 	}
 	pieces, err := Split(stay)

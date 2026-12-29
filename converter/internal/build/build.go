@@ -194,6 +194,9 @@ func (b *builder) slope(s *mapv7.Sector, stat uint16, slope int16) *level.Slope 
 	w := &b.m.Walls[s.FirstWall]
 	e := &b.m.Walls[w.Next]
 	dx, dy := int64(e.X)-int64(w.X), int64(e.Y)-int64(w.Y)
+	for max(dx, -dx, dy, -dy) >= 1<<30 { // longer than any level, but only the direction counts
+		dx, dy = dx/2, dy/2
+	}
 	size := dx*dx + dy*dy
 	if size == 0 {
 		return nil

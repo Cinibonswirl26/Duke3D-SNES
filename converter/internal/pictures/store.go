@@ -57,7 +57,7 @@ type Store struct {
 	regions  []Region
 	pictures map[regionKey]int // number in the table of pictures
 	table    []regionKey
-	floors   map[[2]int][2]int
+	floors   map[[2]int]*[2]int // nil as long as they are only asked for
 	sheets   int
 }
 
@@ -72,7 +72,7 @@ type run struct {
 
 func NewStore(tiles map[int]*art.Tile, p *palette.Palette, swaps map[int]*[256]uint8) *Store {
 	return &Store{Tiles: tiles, Palette: p, Swaps: swaps, wallAt: map[Key]int{}, objectAt: map[regionKey]int{},
-		pictures: map[regionKey]int{}, floors: map[[2]int][2]int{}}
+		pictures: map[regionKey]int{}, floors: map[[2]int]*[2]int{}}
 }
 
 // Tile returns a picture, or nil if there is nothing in it.
@@ -233,24 +233,37 @@ func (s *Store) replace(limit int) {
 			differ[j][i] = differ[i][j]
 		}
 	}
-	for stored > limit {
-		best, from, to := int64(-1), 0, 0
-		for i, w := range s.walls {
-			if w.as != i {
+	// What it costs to do without a texture, and which one then shows in its place. This changes only
+	// if that one goes, or if a texture gets more to show.
+	cost, stead := make([]int64, len(s.walls)), make([]int, len(s.walls))
+	look := func(i int) {
+		w := &s.walls[i]
+		cost[i] = -1
+		for j, v := range s.walls {
+			if j == i || v.as != j || v.key.SeeThrough != w.key.SeeThrough {
 				continue
 			}
-			for j, v := range s.walls {
-				if j == i || v.as != j || v.key.SeeThrough != w.key.SeeThrough {
-					continue
-				}
-				if cost := w.area * differ[i][j] / int64(len(w.frames)); best < 0 || cost < best {
-					best, from, to = cost, i, j
-				}
+			if c := w.area * differ[i][j] / int64(len(w.frames)); cost[i] < 0 || c < cost[i] {
+				cost[i], stead[i] = c, j
 			}
 		}
-		if best < 0 {
+	}
+	for i, w := range s.walls {
+		if w.as == i {
+			look(i)
+		}
+	}
+	for stored > limit {
+		from := -1
+		for i, w := range s.walls {
+			if w.as == i && cost[i] >= 0 && (from < 0 || cost[i] < cost[from]) {
+				from = i
+			}
+		}
+		if from < 0 {
 			return
 		}
+		to := stead[from]
 		stored -= len(s.walls[from].frames)
 		for i := range s.walls { // also what it stood for
 			if s.walls[i].as == from {
@@ -258,6 +271,11 @@ func (s *Store) replace(limit int) {
 			}
 		}
 		s.walls[to].area += s.walls[from].area
+		for i, w := range s.walls {
+			if w.as == i && (i == to || stead[i] == from) {
+				look(i)
+			}
+		}
 	}
 }
 
@@ -380,16 +398,21 @@ func (s *Store) average(t *art.Tile, swap, x0, x1, xs, y0, y1, ys int) (c [3]int
 // Floor returns the ramp of a picture's mean colour, and how many steps it is below the full one.
 func (s *Store) Floor(picture, swap int) (ramp, dark int) {
 	k := [2]int{picture, swap}
-	if v, ok := s.floors[k]; ok && s.arranged {
-		return v[0], v[1]
+	if !s.arranged {
+		s.floors[k] = nil
+		return 0, 0
 	}
-	s.floors[k] = [2]int{}
-	if t := s.Tile(picture); t != nil && s.arranged {
-		c, _, _ := s.average(t, swap, 0, 1, 1, 0, 1, 1)
-		r, b := s.Ramps.Nearest(c, false)
-		s.floors[k] = [2]int{r, steps - 1 - b}
+	v := s.floors[k]
+	if v == nil {
+		v = &[2]int{}
+		if t := s.Tile(picture); t != nil {
+			c, _, _ := s.average(t, swap, 0, 1, 1, 0, 1, 1)
+			r, b := s.Ramps.Nearest(c, false)
+			v = &[2]int{r, steps - 1 - b}
+		}
+		s.floors[k] = v
 	}
-	return s.floors[k][0], s.floors[k][1]
+	return v[0], v[1]
 }
 
 // draw puts a picture of w by h texels on a texture.
