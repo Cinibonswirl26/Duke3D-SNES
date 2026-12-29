@@ -11,7 +11,7 @@ func ring(first int, c ...int64) (out []Edge) {
 	n := len(c) / 2
 	for i := range n {
 		j := (i + 1) % n
-		out = append(out, Edge{Point{c[2*i], c[2*i+1]}, Point{c[2*j], c[2*j+1]}, first + i})
+		out = append(out, Edge{At(c[2*i], c[2*i+1]), At(c[2*j], c[2*j+1]), first + i})
 	}
 	return out
 }
@@ -103,6 +103,7 @@ func TestUnfold(t *testing.T) {
 func TestRandomRooms(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	const n = 6
+	failed := 0
 	for k := range 1500 {
 		var full [n + 2][n + 2]bool
 		share := 0.3 + 0.6*r.Float64()
@@ -112,12 +113,19 @@ func TestRandomRooms(t *testing.T) {
 			}
 		}
 		// corners are moved a little, so that not everything is square
-		at := func(x, y int) Point {
+		at := func(x, y int) Corner {
 			h := uint32(x*73+y*179+k*1009) * 2654435761
-			return Point{int64(x*20) + int64(h>>28)%7, int64(y*20) + int64(h>>24&15)%7}
+			c := At(int64(x*20)+int64(h>>28)%7, int64(y*20)+int64(h>>24&15)%7)
+			if k%3 == 0 && h>>20&15 < 4 { // it moves
+				for i := range c {
+					c[i].X += int64(i) * (int64(h>>16&3) - 1)
+					c[i].Y += int64(i) * (int64(h>>12&3) - 1)
+				}
+			}
+			return c
 		}
 		var outline []Edge
-		add := func(a, b Point) { outline = append(outline, Edge{a, b, len(outline)}) }
+		add := func(a, b Corner) { outline = append(outline, Edge{a, b, len(outline)}) }
 		for y := 1; y <= n; y++ {
 			for x := 1; x <= n; x++ {
 				if !full[y][x] {
@@ -142,9 +150,47 @@ func TestRandomRooms(t *testing.T) {
 			continue
 		}
 		pieces, err := Split(outline)
+		if err != nil && moments(outline) > 1 {
+			failed++ // not every movement leaves pieces convex
+			continue
+		}
 		if err != nil {
 			t.Fatalf("room %d with %d walls: %v", k, len(outline), err)
 		}
 		check(t, "random room", outline, pieces)
+	}
+	if failed > 150 {
+		t.Errorf("%d of 500 rooms with moving corners could not be split", failed)
+	}
+}
+
+// A door leaf that slides away: the doorway grows, and the wall that it slides along shrinks.
+func TestMovement(t *testing.T) {
+	leaf := func(from, to int64) (c Corner) {
+		for i := range c {
+			c[i] = Point{from + (to-from)*int64(i)/(Poses-1), 20}
+		}
+		return c
+	}
+	a, b := leaf(4, 40), leaf(12, 60)
+	corners := []Corner{At(0, 0), At(0, 20), a, b, At(80, 20), At(80, 0)}
+	var outline []Edge
+	for i, c := range corners {
+		outline = append(outline, Edge{c, corners[(i+1)%len(corners)], i})
+	}
+	pieces, err := Split(outline)
+	if err != nil || len(pieces) != 1 {
+		t.Fatalf("%d pieces, %v", len(pieces), err)
+	}
+	check(t, "sliding door", outline, pieces)
+
+	// one that swings through the wall opposite cannot work
+	outline[1].To, outline[2].From = At(4, 20), At(4, 20)
+	for i := range outline[2].To {
+		outline[2].To[i].Y -= int64(i) * 10
+	}
+	outline[3].From = outline[2].To
+	if p, err := Split(outline); err == nil {
+		t.Errorf("a door that leaves the room was split into %d pieces", len(p))
 	}
 }

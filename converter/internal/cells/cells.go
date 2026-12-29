@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Package cells cuts rooms into convex pieces, with whole numbers only.
+// Package cells cuts rooms into convex pieces, with whole numbers only. Corners may move. Then the
+// same pieces must stay convex at every moment that is looked at.
 package cells
 
 import (
@@ -11,9 +12,23 @@ import (
 
 type Point struct{ X, Y int64 }
 
+// Poses is how many moments of a movement are looked at: its start, its end, and three between them.
+const Poses = 5
+
+// Corner is where a corner is at each of these moments. If it never moves, all of them are equal.
+type Corner [Poses]Point
+
+// At is a corner that never moves.
+func At(x, y int64) (c Corner) {
+	for i := range c {
+		c[i] = Point{x, y}
+	}
+	return c
+}
+
 // Edge goes from one corner to another. The room lies on its right, if y grows upwards.
 type Edge struct {
-	From, To Point
+	From, To Corner
 	Wall     int // number of the wall that it is a part of, or Cut
 }
 
@@ -29,12 +44,24 @@ const (
 // Turn is above 0 if the way from a over b to c turns to the right, and 0 if it is straight.
 func Turn(a, b, c Point) int64 { return (b.Y-a.Y)*(c.X-a.X) - (b.X-a.X)*(c.Y-a.Y) }
 
-// Area is twice the area inside of edges, below 0 if they run the wrong way round.
-func Area(edges []Edge) (sum int64) {
+// Area is twice the area inside of edges at each moment, below 0 if they run the wrong way round.
+func Area(edges []Edge) (sum [Poses]int64) {
 	for _, e := range edges {
-		sum += e.From.Y*e.To.X - e.From.X*e.To.Y
+		for i := range sum {
+			sum[i] += e.From[i].Y*e.To[i].X - e.From[i].X*e.To[i].Y
+		}
 	}
 	return sum
+}
+
+// moments is how many moments differ: 1 if nothing moves.
+func moments(edges []Edge) int {
+	for _, e := range edges {
+		if e.From != At(e.From[0].X, e.From[0].Y) {
+			return Poses
+		}
+	}
+	return 1
 }
 
 // Between tells whether p lies on the line from a to b, but at neither end.
@@ -43,8 +70,17 @@ func Between(a, b, p Point) bool {
 		min(a.X, b.X) <= p.X && p.X <= max(a.X, b.X) && min(a.Y, b.Y) <= p.Y && p.Y <= max(a.Y, b.Y)
 }
 
-// meet tells whether two lines share a point that is not an end of both.
-func meet(a, b, c, d Point) bool {
+// meet tells whether two lines share a point, at any moment, that is not an end of both.
+func meet(e, f Edge, moments int) bool {
+	for i := range moments {
+		if touch(e.From[i], e.To[i], f.From[i], f.To[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func touch(a, b, c, d Point) bool {
 	if max(a.X, b.X) < min(c.X, d.X) || max(c.X, d.X) < min(a.X, b.X) ||
 		max(a.Y, b.Y) < min(c.Y, d.Y) || max(c.Y, d.Y) < min(a.Y, b.Y) {
 		return false
@@ -60,18 +96,18 @@ func meet(a, b, c, d Point) bool {
 // Unfold drops edges that run out and straight back. It returns the ones that stay and the
 // pairs that went. The edges must already be cut wherever a corner lies on them.
 func Unfold(edges []Edge) (stay []Edge, gone [][2]Edge) {
-	waiting := map[[2]Point][]int{} // edges that have no opposite yet
+	waiting := map[[2]Corner][]int{} // edges that have no opposite yet
 	dead := make([]bool, len(edges))
 	for i, e := range edges {
-		back := waiting[[2]Point{e.To, e.From}]
+		back := waiting[[2]Corner{e.To, e.From}]
 		if n := len(back); n > 0 {
 			j := back[n-1]
-			waiting[[2]Point{e.To, e.From}] = back[:n-1]
+			waiting[[2]Corner{e.To, e.From}] = back[:n-1]
 			dead[i], dead[j] = true, true
 			gone = append(gone, [2]Edge{edges[j], e})
 			continue
 		}
-		key := [2]Point{e.From, e.To}
+		key := [2]Corner{e.From, e.To}
 		waiting[key] = append(waiting[key], i)
 	}
 	for i, e := range edges {
@@ -116,12 +152,14 @@ func Split(outline []Edge) ([][]Edge, error) {
 			best = p
 		}
 	}
-	var sum int64
+	var sum [Poses]int64
 	for _, p := range best {
 		if !Convex(p) {
 			return nil, fmt.Errorf("one of its pieces is not convex")
 		}
-		sum += Area(p)
+		for i, a := range Area(p) {
+			sum[i] += a
+		}
 	}
 	if sum != Area(outline) {
 		return nil, fmt.Errorf("its pieces do not fill it")
@@ -129,35 +167,44 @@ func Split(outline []Edge) ([][]Edge, error) {
 	return best, nil
 }
 
-// Convex tells whether a ring of edges is closed, convex, clockwise and not empty.
+// Convex tells whether a ring of edges is closed, convex, clockwise and not empty at every moment.
 func Convex(ring []Edge) bool {
-	if len(ring) < 3 || len(ring) > MaxSides || Area(ring) <= 0 {
+	if len(ring) < 3 || len(ring) > MaxSides {
 		return false
 	}
-	turns := 0 // a ring that runs round twice has every corner right, too
-	for i, e := range ring {
-		n := ring[(i+1)%len(ring)]
-		if n.From != e.To || e.From == e.To || Turn(e.From, e.To, n.To) < 0 {
+	area := Area(ring)
+	for k := range moments(ring) {
+		turns := 0 // a ring that runs round twice has every corner right, too
+		for i, e := range ring {
+			n := ring[(i+1)%len(ring)]
+			a, b, c, d := e.From[k], e.To[k], n.From[k], n.To[k]
+			if n.From != e.To || a == b || Turn(a, b, d) < 0 {
+				return false
+			}
+			if (b.X > a.X || b.X == a.X && b.Y > a.Y) != (d.X > c.X || d.X == c.X && d.Y > c.Y) {
+				turns++
+			}
+		}
+		if turns != 2 || area[k] <= 0 {
 			return false
 		}
-		if (e.To.X > e.From.X || e.To.X == e.From.X && e.To.Y > e.From.Y) !=
-			(n.To.X > n.From.X || n.To.X == n.From.X && n.To.Y > n.From.Y) {
-			turns++
-		}
 	}
-	return turns == 2
+	return true
 }
 
 func sound(edges []Edge) error {
-	begins, ends := map[Point]int{}, map[Point]int{}
+	begins, ends := map[Corner]int{}, map[Corner]int{}
+	n := moments(edges)
 	for i, e := range edges {
-		if e.From == e.To {
-			return fmt.Errorf("it has a wall without length")
+		for k := range n {
+			if e.From[k] == e.To[k] {
+				return fmt.Errorf("it has a wall without length")
+			}
 		}
 		begins[e.From]++
 		ends[e.To]++
 		for _, f := range edges[:i] {
-			if meet(e.From, e.To, f.From, f.To) {
+			if meet(e, f, n) {
 				return fmt.Errorf("its walls cross or lie on each other")
 			}
 		}
@@ -170,19 +217,21 @@ func sound(edges []Edge) error {
 	if len(begins) != len(ends) {
 		return fmt.Errorf("its outline is not closed")
 	}
-	if a := Area(edges); a == 0 {
-		return fmt.Errorf("it has no area")
-	} else if a < 0 {
-		return fmt.Errorf("its walls run the wrong way round")
+	for _, a := range Area(edges) {
+		if a == 0 {
+			return fmt.Errorf("it has no area")
+		} else if a < 0 {
+			return fmt.Errorf("its walls run the wrong way round")
+		}
 	}
 	return nil
 }
 
-func corners(edges []Edge) []Point {
-	var out []Point
-	seen := map[Point]bool{}
+func corners(edges []Edge) []Corner {
+	var out []Corner
+	seen := map[Corner]bool{}
 	for _, e := range edges {
-		for _, p := range []Point{e.From, e.To} {
+		for _, p := range []Corner{e.From, e.To} {
 			if !seen[p] {
 				seen[p] = true
 				out = append(out, p)
@@ -192,11 +241,12 @@ func corners(edges []Edge) []Point {
 	return out
 }
 
-// inside tells whether half of p lies inside of the edges.
-func inside(edges []Edge, p Point) bool {
+// Inside tells whether half of p lies inside of the edges at one moment.
+func Inside(edges []Edge, moment int, p Point) bool {
 	in := false
 	for _, e := range edges {
-		a, b := Point{2 * e.From.X, 2 * e.From.Y}, Point{2 * e.To.X, 2 * e.To.Y}
+		a, b := e.From[moment], e.To[moment]
+		a, b = Point{2 * a.X, 2 * a.Y}, Point{2 * b.X, 2 * b.Y}
 		if (a.Y > p.Y) != (b.Y > p.Y) && (Turn(a, b, p) > 0) == (b.Y < a.Y) {
 			in = !in
 		}
@@ -206,34 +256,44 @@ func inside(edges []Edge, p Point) bool {
 
 // triangulate returns lines between corners that cut a room into triangles, the shortest ones first.
 func triangulate(outline []Edge) []Edge {
-	points := corners(outline)
+	points, n := corners(outline), moments(outline)
 	lines := slices.Clone(outline)
-	taken := map[[2]Point]bool{}
+	taken := map[[2]Corner]bool{}
 	for _, e := range outline {
-		taken[[2]Point{e.From, e.To}] = true
+		taken[[2]Corner{e.From, e.To}] = true
 	}
 	type candidate struct {
-		a, b Point
+		a, b Corner
 		size int64
 	}
 	var all []candidate
 	for i, a := range points {
 		for _, b := range points[:i] {
-			if !taken[[2]Point{a, b}] && !taken[[2]Point{b, a}] {
-				all = append(all, candidate{a, b, (a.X-b.X)*(a.X-b.X) + (a.Y-b.Y)*(a.Y-b.Y)})
+			if !taken[[2]Corner{a, b}] && !taken[[2]Corner{b, a}] {
+				x, y := a[Poses/2].X-b[Poses/2].X, a[Poses/2].Y-b[Poses/2].Y
+				all = append(all, candidate{a, b, x*x + y*y})
 			}
 		}
 	}
 	slices.SortStableFunc(all, func(p, q candidate) int { return cmp.Compare(p.size, q.size) })
 	var cuts []Edge
-	for _, c := range all {
-		if slices.ContainsFunc(lines, func(e Edge) bool { return meet(c.a, c.b, e.From, e.To) }) ||
-			slices.ContainsFunc(points, func(p Point) bool { return Between(c.a, c.b, p) }) ||
-			!inside(outline, Point{c.a.X + c.b.X, c.a.Y + c.b.Y}) {
-			continue
+	possible := func(c Edge) bool {
+		if slices.ContainsFunc(lines, func(e Edge) bool { return meet(c, e, n) }) {
+			return false
 		}
-		e := Edge{c.a, c.b, Cut}
-		lines, cuts = append(lines, e), append(cuts, e)
+		for k := range n {
+			a, b := c.From[k], c.To[k]
+			if a == b || slices.ContainsFunc(points, func(p Corner) bool { return Between(a, b, p[k]) }) ||
+				!Inside(outline, k, Point{a.X + b.X, a.Y + b.Y}) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, c := range all {
+		if e := (Edge{c.a, c.b, Cut}); possible(e) {
+			lines, cuts = append(lines, e), append(cuts, e)
+		}
 	}
 	return cuts
 }
@@ -246,7 +306,7 @@ func trace(outline, cuts []Edge) ([][]Edge, error) {
 	for _, e := range cuts {
 		half = append(half, e, turned(e))
 	}
-	from := map[Point][]int{}
+	from := map[Corner][]int{}
 	for i, e := range half {
 		from[e.From] = append(from[e.From], i)
 	}
@@ -269,59 +329,75 @@ func trace(outline, cuts []Edge) ([][]Edge, error) {
 			}
 			j = next
 		}
-		if ring != nil {
-			rings = append(rings, ring)
+		if ring == nil {
+			continue
 		}
+		if len(ring) < 3 || ring[len(ring)-1].To != ring[0].From {
+			return nil, fmt.Errorf("its walls and cuts do not close")
+		}
+		rings = append(rings, ring)
 	}
 	return rings, nil
 }
 
 // sharper tells whether, after e, one turns more to the right into a than into b.
 func sharper(e, a, b Edge) bool {
+	const k = Poses / 2
+	from, at := e.From[k], e.To[k]
 	// 0: right, 1: straight on, 2: left, 3: straight back
-	side := func(n Edge) int {
-		t := Turn(e.From, e.To, n.To)
+	side := func(to Point) int {
+		t := Turn(from, at, to)
 		if t != 0 {
 			return 1 - cmp.Compare(t, 0)
 		}
-		if (n.To.X-n.From.X)*(e.To.X-e.From.X)+(n.To.Y-n.From.Y)*(e.To.Y-e.From.Y) > 0 {
+		if (to.X-at.X)*(at.X-from.X)+(to.Y-at.Y)*(at.Y-from.Y) > 0 {
 			return 1
 		}
 		return 3
 	}
-	if sa, sb := side(a), side(b); sa != sb {
+	if sa, sb := side(a.To[k]), side(b.To[k]); sa != sb {
 		return sa < sb
 	}
-	return Turn(e.To, b.To, a.To) > 0
+	return Turn(at, b.To[k], a.To[k]) > 0
+}
+
+// bent tells whether the way from e to the next edge turns to the left at any moment.
+func bent(e, next Edge) bool {
+	for k := range Poses {
+		if Turn(e.From[k], e.To[k], next.To[k]) < 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // join takes away one cut after the other wherever the piece that results is convex.
 func join(rings [][]Edge, cuts []Edge) [][]Edge {
 	rings = slices.Clone(rings)
-	owner := map[[2]Point]int{}
+	owner := map[[2]Corner]int{}
 	for i, r := range rings {
 		for _, e := range r {
-			owner[[2]Point{e.From, e.To}] = i
+			owner[[2]Corner{e.From, e.To}] = i
 		}
 	}
 	for i := len(cuts) - 1; i >= 0; i-- {
 		c := cuts[i]
-		f, g := owner[[2]Point{c.From, c.To}], owner[[2]Point{c.To, c.From}]
+		f, g := owner[[2]Corner{c.From, c.To}], owner[[2]Corner{c.To, c.From}]
 		if f == g || len(rings[f])+len(rings[g])-2 > MaxSides {
 			continue
 		}
 		// both rings from the cut on, without it
-		open := func(ring []Edge, from Point, to Point) []Edge {
+		open := func(ring []Edge, from, to Corner) []Edge {
 			at := slices.IndexFunc(ring, func(e Edge) bool { return e.From == from && e.To == to })
 			return append(slices.Clone(ring[at+1:]), ring[:at]...)
 		}
 		F, G := open(rings[f], c.From, c.To), open(rings[g], c.To, c.From)
-		if Turn(F[len(F)-1].From, G[0].From, G[0].To) < 0 || Turn(G[len(G)-1].From, F[0].From, F[0].To) < 0 {
+		if bent(F[len(F)-1], G[0]) || bent(G[len(G)-1], F[0]) {
 			continue
 		}
 		rings[f], rings[g] = append(F, G...), nil
 		for _, e := range G {
-			owner[[2]Point{e.From, e.To}] = f
+			owner[[2]Corner{e.From, e.To}] = f
 		}
 	}
 	return slices.DeleteFunc(rings, func(r []Edge) bool { return r == nil })

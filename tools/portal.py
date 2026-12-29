@@ -81,7 +81,11 @@ def link(sectors):
                 at = hi
 
 
-MIN_SCALE, MAX_SCALE = 129.0, 32700.0
+MIN_SCALE, MAX_SCALE = 129 + 1 / 128, 32700.0        # the lowest one with room for a rounded step
+HIGHEST = 2047                  # units above or below the eye; an edge beyond that is off the picture
+NEAREST = 24                    # sprites nearer than this are not drawn
+LONGEST = 200                   # rooms in a row
+MARGIN = 0.3                    # texels left out at each edge of a flat picture
 
 
 def contains(sector, x, y):
@@ -163,7 +167,7 @@ class Walker:
         # page, with the class whose depth is right in the middle of that half of the picture.
         ends = [min(max(128 - hor + rows(x), 0), 254.9 - v.h) for x in (0, v.w - 1)]
         half = -v.h / 4 if ceiling else v.h / 4
-        true, drawn = half + rows(v.w / 2), half + sum(ends) / 2 - (128 - hor)
+        true, drawn = half + rows(v.w / 2 - 0.5), half + sum(ends) / 2 - (128 - hor)
         if true * half > 0 and drawn * half > 0:
             height *= abs(drawn / true)
         step = (ends[1] - ends[0]) / (v.w - 1)
@@ -171,8 +175,8 @@ class Walker:
 
     # -- the walk -------------------------------------------------------------------
     def visit(self, sector, wx0, wx1, depth, came_from):
-        if depth > 24:
-            return
+        if depth > LONGEST:
+            raise ValueError(f"more than {LONGEST} rooms in a row")
         self.sprites(sector, wx0, wx1)
         self.pictures(sector, wx0, wx1)
         for a, b, u0, u1, other, texture, grate in sector.sides:
@@ -212,11 +216,14 @@ class Walker:
             return []
         near_cols = [x for x in range(x0, x1) if s0 + (s1 - s0) * (x + 0.5 - sx0) / (sx1 - sx0) > MAX_SCALE]
         cuts = {x0, x1}
-        if near_cols:
-            cuts |= {near_cols[0], near_cols[-1] + 1}
+        far_cols = [x for x in range(x0, x1) if s0 + (s1 - s0) * (x + 0.5 - sx0) / (sx1 - sx0) < MIN_SCALE]
+        for cols in (near_cols, far_cols):
+            if cols:
+                cuts |= {cols[0], cols[-1] + 1}
         if other:
-            d0, d1 = (s * (other.z(False, p) - sector.z(False, p)) for s, p in ((s0, p0), (s1, p1)))
-            cuts |= {x for x in crossing(d0, d1, sx0, sx1) if x0 < x < x1}
+            for up in (False, True):
+                d0, d1 = (s * (other.z(up, p) - sector.z(False, p)) for s, p in ((s0, p0), (s1, p1)))
+                cuts |= {x for x in crossing(d0, d1, sx0, sx1) if x0 < x < x1}
         cuts = sorted(cuts)
         corner = [p - (q - p) * u0 / (u1 - u0) for p, q in zip(a, b)]       # where the whole edge starts
         return [Piece(self, ends, corner, *c) for c in zip(cuts, cuts[1:])]
@@ -231,8 +238,12 @@ class Walker:
         else:
             top, bottom = ([other.z(up, p) - self.eye for p in piece.points] for up in (True, False))
             opening = [top, bottom]
+            top, bottom = ([mine if abs(their - mine) < 1e-6 else their for their, mine in zip(*e)]
+                           for e in ((top, ceiling), (bottom, floor)))
             if sec.sky and other.sky:
                 top = ceiling
+            if piece.middle(top) < piece.middle(floor):                 # a pit: its ceiling is below this floor
+                top = floor
             if any(t < c for t, c in zip(top, ceiling)):
                 upper = (sec.lintel, other.z(True, piece.start))        # pegged to the opening
             if piece.middle(bottom) > piece.middle(floor):
@@ -267,8 +278,8 @@ class Walker:
         if grate and self.pic.is_open(piece.x0, piece.x1):
             later = [("window",)]
             piece.head(lambda *c: later.append(c), [grate], False)
-            piece.texture(lambda *c: later.append(c), draw_spec.OPEN, grate, other.z(True, piece.start), sec.light,
-                          masked=True)
+            peg = min(room.z(True, piece.start) for room in (sec, other))      # the same from both sides
+            piece.texture(lambda *c: later.append(c), draw_spec.OPEN, grate, peg, sec.light, masked=True)
             self.put("later", piece.columns, later)
 
     # -- things drawn after the walls -------------------------------------------------
@@ -276,7 +287,7 @@ class Walker:
         v, todo = self.view, []
         for sp in sector.sprites:
             x, z = self.camera((sp["x"], sp["y"]))
-            if z >= 24:
+            if z >= NEAREST:
                 todo.append((z, x, sp))
         for z, x, sp in sorted(todo, key=lambda e: e[0]):
             half = sp["width"] / 2
@@ -291,17 +302,36 @@ class Walker:
             base = sp.get("base", sector.z(False, (sp["x"], sp["y"]))) - self.eye
             top, bottom = word16(base + sp["height"]), word16(base)
             seen = draw_spec.hi(top, s) - draw_spec.hi(bottom, s)       # rows, some perhaps off the picture
-            step = min(int(rows / sp["height"] * z / v.fy * 256), (rows * 256 - 1) // max(1, seen - 1))
+            step = rows * 256 // max(1, seen)           # so rows are up to one off
             slot, bank = sp["tex"] & 0xF000, sp["tex"] & 0x7F
             at = sp.get("at", (0, 0))                   # first column and row in the slot
             self.put("later", x0 | (x1 - x0) << 8, [(
-                "sprite", top, bottom, s, max(1, step), at[0] * 256 + int((x0 + 0.5 - sx0) * du * 256), int(du * 256),
-                slot | at[1], shade | bank << 8)])
+                "sprite", top, bottom, s, max(1, step), at[0] * 256 + int((x0 + 0.5 - sx0) * du * 256),
+                min(65535, int(du * 256)), slot | at[1], shade | bank << 8)])
+
+    def hides(self, one, two):
+        """Whether a picture hides another: it is on the viewer's side of the line through the other."""
+        def side(p, a, b):
+            return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        (a, b), (c, d) = one[:2], two[:2]
+        eye = side((self.x, self.y), c, d)
+        if min(side(a, c, d) * eye, side(b, c, d) * eye) >= 0:
+            return True
+        eye = side((self.x, self.y), a, b)
+        return max(side(c, a, b) * eye, side(d, a, b) * eye) <= 0
 
     def pictures(self, sector, wx0, wx1):
-        """Flat pictures on the walls, as wide and as high as their 64 texels."""
-        for a, b, z0, z1, how in sector.pictures:
+        """Flat pictures on the walls, as wide and as high as their 64 texels, the nearest first."""
+        order = []
+        for new in sector.pictures:
+            at = next((i for i, old in enumerate(order) if self.hides(new, old) and not self.hides(old, new)), len(order))
+            order.insert(at, new)
+        for a, b, z0, z1, how in order:
             length = math.dist(a, b)
+            # They show texels 0.3 to 63.7, or rounding would sometimes show the opposite edge
+            m = 1 - 2 * MARGIN / 64
+            how = Skin(how.slot, how.down * m, how.across * m, how.x + math.copysign(MARGIN, how.across), how.y + MARGIN,
+                       flip=how.flip)
             for piece in self.project(a, b, 0, length, wx0, wx1):
                 if not self.pic.is_open(piece.x0, piece.x1):
                     continue
@@ -350,17 +380,16 @@ class Piece:
         uz0, uz1 = ((t - self.origin) * s / 64 for t, s in zip(texel, (self.s0, self.s1)))
         at = [self.along(uz0, uz1, x) * s / self.scale(x)
               for x, s in ((self.x0, self.first), (self.x1 - 1, self.last))]
-        if max(map(abs, at)) > 32000 or any(t.across != k or t.x != x for t in skins):
+        if max(map(abs, at)) > 32700 or any(t.across != k or t.x != x for t in skins):
             raise ValueError("a wall texture is too dense, or two parts of a wall differ")
         put("wall", self.columns, *scale, *fixed(at[0]), *fixed((at[1] - at[0]) / max(1, self.x1 - self.x0 - 1)))
 
     def edges(self, name, upper, lower):
         """The two edges of a part, from their heights above the eye at both ends of the side."""
-        if upper[0] == upper[1] and lower[0] == lower[1]:
+        if upper[0] == upper[1] and lower[0] == lower[1] and self.larger == 1:
             low = min(upper[0], lower[0]) if name != "bottom" else lower[0]
             high = upper[0] if name != "bottom" else max(upper[0], lower[0])
-            if self.larger > 1:
-                high, low = (min(max(h * self.larger, -2047), 2047) for h in (high, low))
+            high, low = (min(max(h, -HIGHEST), HIGHEST) for h in (high, low))
             return (name, word16(high), word16(low))
         out = []
         for h in (upper, lower):

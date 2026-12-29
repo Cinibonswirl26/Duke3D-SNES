@@ -100,6 +100,7 @@ alu("umult_imm", "umult #7", 0x00FF, 0, 0x06F9, 0)
 case("fmult", "from r1 : to r3 : fmult", {1: 0x4000, 6: 0x4000, 4: 1}, {3: 0x1000, 4: 1}, 0)
 case("fmult_neg", "from r1 : to r3 : fmult", {1: 0x8000, 6: 0x4001}, {3: 0xDFFF}, C | S)
 case("lmult", "from r1 : to r3 : lmult", {1: 0x1234, 6: 0x0010}, {3: 0x0001, 4: 0x2340}, 0)
+case("lmult_carry", "from r1 : to r3 : lmult", {1: 0x1234, 6: 0x0018}, {3: 0x0001, 4: 0xB4E0}, C)
 # branches: r3 counts the path taken; the delay slot always runs
 for op, setup, taken in (
         ("bra", "nop", 1),

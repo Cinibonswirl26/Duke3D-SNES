@@ -19,9 +19,10 @@ import unittest
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tests/harness"), str(ROOT / "tools"), str(ROOT / "content/original/gen")]
+sys.path[:0] = [str(ROOT / "tests/emu"), str(ROOT / "tests/harness"), str(ROOT / "tools"), str(ROOT / "content/original/gen")]
 import build  # noqa: E402
 import draw_spec  # noqa: E402
+import drawlists  # noqa: E402
 import emu  # noqa: E402
 import portal  # noqa: E402
 import scuttler  # noqa: E402
@@ -34,6 +35,7 @@ SHORTER = dict(bsnes=4)         # slow, and close kin to bsnes-jg: it plays a qu
 FIELD = 356746                  # GSU clocks in one NTSC field
 VIEWS = int((ROOT / "build/scene/art.inc").read_text().split("=")[1])
 RANDOM_VIEWS = 150              # for each shape
+LISTS = ("random", "extremes", "full")          # those of drawlists.py
 OTHERS = ["mednafen_supafaust", "snes9x"]       # those that let us see Game Pak RAM
 UNTOUCHED = [(0x0200, 0x2000), (0xC200, 0x10000)]       # Game Pak RAM that drawing must leave alone
 SHAPE_KEYS = dict(tall=["Select"], wide=[])     # held from power-on to get that shape
@@ -200,7 +202,7 @@ class RandomList:
 
     def put(self, commands):
         """False if there is no room left."""
-        size = 2 * len(draw_spec.pack(commands, NAMES)) - 2             # without the closing "next"
+        size = 2 * len(draw_spec.pack(commands, drawlists.NAMES)) - 2             # without the closing "next"
         if self.size + size + 2 > draw_spec.LIST_BYTES:
             return False
         self.out, self.size = self.out + commands, self.size + size
@@ -298,9 +300,6 @@ class RandomList:
         return out
 
 
-NAMES = dict.fromkeys(draw_spec.COMMANDS, 0)    # addresses, where they do not matter
-
-
 def random_list(view, rng, full=False):
     r = RandomList(view, rng, full)
     return r.horizon + 1, r.out
@@ -325,13 +324,27 @@ def random_lists(shape, seed, count):
 def compare_random(shape, seed):
     """Wrong pixels, other emulators that do not agree, and how near the lists came to the limits."""
     views = random_lists(shape, seed, RANDOM_VIEWS)
-    rom = Rom(shape, views).save(f"random_{shape}_{seed}")
+    rom = Rom(shape, views).save(f"crowded_{shape}_{seed}")
     want = reference(shape, 0, len(views), rom)
     wrong = wrong_pixels(draw(shape, rom, 0, len(views), want)[0])
     wrong += [(core, i) for core in OTHERS if (i := draw_elsewhere(shape, rom, want, core)) is not None]
     later = [[c[1] >> 8 for c in commands if c[0] == "later"] for _, commands in views]
-    return wrong, dict(bytes=max(2 * len(draw_spec.pack(commands, NAMES)) for _, commands in views),
+    return wrong, dict(bytes=max(2 * len(draw_spec.pack(commands, drawlists.NAMES)) for _, commands in views),
                        things=max(map(len, later)), columns=max(map(sum, later)))
+
+
+def all_lists(shape, seed):
+    """Lists from the whole language of draw.inc, every pair of extremes, and lists of the largest size."""
+    return dict(random=drawlists.random_views(shape, random.Random(seed), 2 * RANDOM_VIEWS),
+                extremes=drawlists.limit_views(shape), full=drawlists.full_views(shape))
+
+
+def compare_all(shape, seed, kind):
+    views = all_lists(shape, seed)[kind]
+    rom = Rom(shape, views).save(f"{kind}_{shape}_{seed}")
+    want = reference(shape, 0, len(views), rom)
+    out, bus = draw(shape, rom, 0, len(views), want)
+    return wrong_pixels(out), bus, len(views)
 
 
 # --- cost of setting up a piece -----------------------------------------------
@@ -661,7 +674,9 @@ class Draw(unittest.TestCase):
         for s in SHAPES:
             jobs[s, "path 1"] = (compare, s, 0, half)
             jobs[s, "path 2"] = (compare, s, half, VIEWS - half)
-            jobs[s, "random"] = (compare_random, s, 1)
+            jobs[s, "crowded"] = (compare_random, s, 1)
+            for kind in LISTS:
+                jobs[s, kind] = (compare_all, s, 1, kind)
             jobs[s, "cost"] = (wall_costs, s)
             jobs[s, "setup"] = (setup_cost, s)
             jobs[s, "stretched"] = (stretched_costs, s)
@@ -687,11 +702,19 @@ class Draw(unittest.TestCase):
 
     def test_random_lists_match_reference(self):
         def test(s, got):
-            wrong, most = got("random")
+            wrong, most = got("crowded")
             print(s, "random lists, most of each:", most, file=sys.stderr)
             self.assertEqual(wrong, [])
             self.assertGreater(most["bytes"], draw_spec.LIST_BYTES - 256)
             self.assertEqual((most["things"], most["columns"]), (draw_spec.LATER, draw_spec.LATER_COLUMNS))
+        self.each(test)
+
+    def test_every_kind_of_list_matches_reference(self):
+        def test(s, got):
+            for kind in LISTS:
+                wrong, bus, count = got(kind)
+                print(s, count, "lists:", kind, file=sys.stderr)
+                self.assertEqual((wrong, bus), ([], (0, 0)))
         self.each(test)
 
     def check_screen(self, shape, core):

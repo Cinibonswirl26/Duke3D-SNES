@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package build
+
+import (
+	"math/bits"
+	"slices"
+
+	"slipway/internal/cells"
+	"slipway/internal/level"
+	"slipway/internal/mapv7"
+	"slipway/internal/pictures"
+)
+
+// shrink halves a number of texels until it fits.
+func shrink(n, most int) int {
+	for n > most {
+		n = (n + 1) / 2
+	}
+	return n
+}
+
+func (b *builder) objects() {
+	for i := range b.m.Sprites {
+		p := &b.m.Sprites[i]
+		tile := b.store.Tile(int(p.Pic))
+		if p.Pic <= speedObject || p.Stat&mapv7.SpriteInvisible != 0 || tile == nil || p.RepeatX == 0 || p.RepeatY == 0 {
+			b.note.Hidden++
+			continue
+		}
+		if p.Stat&mapv7.SpriteOnFloor != 0 {
+			b.note.OnFloor++
+			continue
+		}
+		at := b.frame.point(int64(p.X), int64(p.Y))
+		sin, cos := sine(int(p.Angle)), cosine(int(p.Angle))
+		home := none
+		// a picture on a wall can be a little behind it, so look in front of it, too
+		for k, from := int64(0), at; k <= 16 && home == none && p.Sector >= 0; k++ {
+			at = cells.Point{X: from.X + divide(k*cos, one), Y: from.Y - divide(k*sin, one)}
+			home = b.find(int(p.Sector), at)
+		}
+		if home == none {
+			b.note.Outside++
+			continue
+		}
+		// at repeat 64, a texel is a unit large
+		tall := max(1, tile.H*int(p.RepeatY)/8)
+		low := b.frame.height(int64(p.Z)) + (int(p.OffsetY)+tile.Y)*int(p.RepeatY)/8
+		if p.Stat&mapv7.SpriteCentred != 0 {
+			low -= tall / 2
+		}
+		o := level.Object{X: int(at.X), Y: int(at.Y), Low: low, High: low + tall, Light: light(p.Shade),
+			Blocks: p.Stat&mapv7.SpriteBlocks != 0, BlocksShots: p.Stat&mapv7.SpriteBlocksShots != 0}
+		if o.Low < -32768 || o.High > 32767 {
+			b.note.Outside++
+			continue
+		}
+		swap := b.colour(p.Pal)
+		half := max(1, tile.W*int(p.RepeatX)/16)
+		var touches func(side *cells.Edge) bool
+		if p.Stat&mapv7.SpriteOnWall == 0 {
+			o.DX, o.Mirrored = half, p.Stat&mapv7.SpriteMirrored != 0
+			o.Picture = b.store.Number(int(p.Pic), swap, shrink(tile.W, pictures.ObjectSide), shrink(tile.H, pictures.ObjectSide))
+			touches = func(side *cells.Edge) bool { return near(at, side.From[0], side.To[0], int64(half)) }
+		} else {
+			o.X -= int(divide(int64(half)*sin, one))
+			o.Y -= int(divide(int64(half)*cos, one))
+			o.DX, o.DY = int(divide(2*int64(half)*sin, one)), int(divide(2*int64(half)*cos, one))
+			o.OneSided = p.Stat&mapv7.SpriteOneSided != 0
+			o.Flat = b.flat(p, tile.W, tile.H, swap, half, tall)
+			left := cells.Point{X: int64(o.X), Y: int64(o.Y)}
+			right := cells.Point{X: int64(o.X + o.DX), Y: int64(o.Y + o.DY)}
+			touches = func(side *cells.Edge) bool { return cross(left, right, side.From[0], side.To[0]) }
+			if o.X < -32768 || o.X > 32767 || o.Y < -32768 || o.Y > 32767 {
+				b.note.Outside++
+				continue
+			}
+		}
+		// from its own piece on through every side that it touches
+		in := []int{home}
+		for i := 0; i < len(in); i++ {
+			piece := &b.out.Pieces[in[i]]
+			for k, e := range piece.Edges() {
+				if next := piece.Sides[k].Next; next != level.None && !slices.Contains(in, next) && touches(&e) {
+					in = append(in, next)
+				}
+			}
+		}
+		for _, piece := range in {
+			list := &b.out.Pieces[piece].Objects
+			*list = append(*list, len(b.out.Objects))
+		}
+		b.out.Objects = append(b.out.Objects, o)
+	}
+}
+
+// flat makes the picture of an object that is flat on a wall.
+func (b *builder) flat(p *mapv7.Sprite, w, h, swap, half, tall int) *level.Flat {
+	// at most two texels per unit; tall ones may have 64 rows
+	most := pictures.ObjectSide
+	if tall/8 > 256 {
+		most = pictures.Side
+	}
+	w = max(1, shrink(w, clamp(densest*half/4, 1, pictures.ObjectSide)))
+	h = max(1, shrink(h, clamp(densest*tall/8, 1, most)))
+	r := b.store.Object(int(p.Pic), swap, w, h)
+	bank, slot := pictures.At(r.Place, b.first)
+	f := &level.Flat{Along: 16 * w, Across: 4 * r.Column}
+	f.Part = level.Part{Texture: level.Texture{Bank: bank, Slot: slot}, Hangs: level.UpperEdge, Changing: level.None,
+		Scale: clamp(int(divide(int64(h)*8<<14, int64(tall))), 2048, 32767), Down: 4 * r.Row}
+	if p.Stat&mapv7.SpriteMirrored != 0 {
+		f.Along, f.Across = -f.Along, 4*(r.Column+w)-1
+	}
+	if p.Stat&mapv7.SpriteFlipped != 0 {
+		f.Flipped, f.Down = true, 4*(pictures.Side-r.Row-h)
+	}
+	return f
+}
+
+// near tells whether a point is at most r away from a line.
+func near(p, a, b cells.Point, r int64) bool {
+	dx, dy := b.X-a.X, b.Y-a.Y
+	x, y := p.X-a.X, p.Y-a.Y
+	size := dx*dx + dy*dy
+	switch t := x*dx + y*dy; {
+	case t <= 0:
+	case t >= size:
+		x, y = p.X-b.X, p.Y-b.Y
+	default:
+		// the distance is d / root of size; the squares need more than 64 bits
+		d := cells.Turn(a, b, p)
+		d = max(d, -d)
+		dh, dl := bits.Mul64(uint64(d), uint64(d))
+		rh, rl := bits.Mul64(uint64(r*r), uint64(size))
+		return dh < rh || dh == rh && dl <= rl
+	}
+	return x*x+y*y <= r*r
+}
+
+// cross tells whether two lines share a point.
+func cross(a, b, c, d cells.Point) bool {
+	on := func(a, b, p cells.Point) bool { return p == a || p == b || cells.Between(a, b, p) }
+	if on(a, b, c) || on(a, b, d) || on(c, d, a) || on(c, d, b) {
+		return true
+	}
+	return (cells.Turn(a, b, c) > 0) != (cells.Turn(a, b, d) > 0) && (cells.Turn(c, d, a) > 0) != (cells.Turn(c, d, b) > 0) &&
+		cells.Turn(a, b, c) != 0 && cells.Turn(a, b, d) != 0 && cells.Turn(c, d, a) != 0 && cells.Turn(c, d, b) != 0
+}

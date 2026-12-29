@@ -66,7 +66,7 @@ Header of 20 bytes, number of rooms (u16), rooms, number of walls (u16), walls, 
 | 24, 26 | s16 | Floor: picture, slope |
 | 28, 29 | s8, u8 | Floor: shade, colour swap |
 | 30, 31 | u8 | Floor: shift of the picture |
-| 32, 33 | u8 | Visibility, unused |
+| 32, 33 | u8 | Visibility, which we do not use |
 | 34, 36, 38 | s16 | Low tag, high tag, extra: used by the game |
 
 | Wall, 32 bytes | Type | Meaning |
@@ -87,7 +87,7 @@ Header of 20 bytes, number of rooms (u16), rooms, number of walls (u16), walls, 
 | 12 | u16 | Bits: 0 blocks, 1 translucent, 2 mirrored, 3 upside down, 4 flat on a wall, 5 flat on the floor, 6 seen from one side, 7 z is its middle, 8 blocks shots, 9 translucent the other way round, 15 invisible |
 | 14 | s16 | Picture |
 | 16, 17 | s8, u8 | Shade, colour swap |
-| 18, 19 | u8 | Size for collisions, unused |
+| 18, 19 | u8 | Size for collisions, which we do not use |
 | 20, 21 | u8 | Repeat across, down |
 | 22, 23 | s8 | Shift across, down |
 | 24, 26 | s16 | Room, state |

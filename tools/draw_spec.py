@@ -22,6 +22,13 @@ UPPER, OPEN, LOWER = 6, 8, 10                           # R_UPPER, R_OPEN, R_LOW
 ROWS = {UPPER: "upper", OPEN: "open", LOWER: "lower"}
 
 
+def check_later(names):
+    """What is put off is one sprite, or do_window and then a piece: the GSU keeps no more than that."""
+    pieces = sum(name in ("wall", "plain", "bare") for name in names)
+    if names != ["sprite"] and (names[:1] != ["window"] or pieces > 1 or {"window", "sprite", "later"} & {*names[1:]}):
+        raise ValueError(f"this cannot be put off: {', '.join(names)}")
+
+
 def pack(commands, address):
     """The words of a draw list. address: name of a command -> address of its routine."""
     def words_of(commands):
@@ -32,6 +39,7 @@ def pack(commands, address):
             if name in ("wall", "plain", "bare", "later") and not words[0] >> 8:
                 raise ValueError(f"{name} without a column")
             if name == "later":
+                check_later([c[0] for c in words[-1]])
                 put_off = words_of(words.pop())
                 words += [2 * len(put_off), *put_off]
             out += [address[name], *words]
@@ -248,7 +256,9 @@ class Picture:
                 out[seen] = (texel - np.uint8(shade))[seen]
                 if masked:
                     self.masked[y:y + m, self.x0 + i] |= seen
-                y, n, at, until, runs = y + m, n - m, at + step * m - back, (repeat >> 2) + 1, runs + 1
+                y, n, at, runs = y + m, n - m, at + step * m - back, runs + 1
+                # texels left before it repeats again: 64, less what the last run went too far
+                until = hi((s16(4 * (at if flipped else ~at)) >> 2) + 0x4000, repeat) + 1
             self.count["wall_repeats"] += runs - 1
             self.kinds[near, runs - 1] += 1
             if not masked:
@@ -267,7 +277,7 @@ class Picture:
             rows = (end >> 8) - below - (y - a) + 128 & 255             # -128 to 127, plus 128
             if rows > 128:
                 m = min(rows - 128, b - y)
-                self.px[y:y + m, self.x0 + i] = self.rom(tex & 0x7F)[(at | texel & 63) & 0x7FFF] - np.uint8(shade)
+                self.px[y:y + m, self.x0 + i] = int(self.rom(tex & 0x7F)[(at | texel & 63) & 0x7FFF]) - shade & 0xFF
                 y, runs = y + m, runs + 1
             texel, end = texel + 1, end + high
         self.painted[a:b, self.x0 + i] += 1

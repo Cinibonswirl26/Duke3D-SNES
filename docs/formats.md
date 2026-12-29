@@ -2,8 +2,7 @@
 
 What the converter writes and the GSU reads. It is our own design, made for the drawing code in
 `engine/gsu` and its limits in `engine/include/draw.inc`. Nothing in it comes from another engine.
-How a player's own level becomes this format is described in `docs/input-formats.md`, which comes
-with the converter.
+What the converter knows about the player's own files is in `docs/input-formats.md`.
 
 Words: a **room** has one floor, one ceiling and one light. A **piece** is a convex part of a room. A
 **side** is one edge of a piece. A **look** says how a side is textured.
@@ -37,9 +36,11 @@ What the engine computes from these (not stored in a level):
 |---|---|---|
 | Camera x, y, z | 1/2,048 unit, 24 bits signed | as positions |
 | Difference between two positions | 1/8 unit | needs 17 bits |
-| Depth | unit | walls: at least 16.1 (tall) or 9.2 (wide), at most 4,064 or 2,322; outside of that the nearest legal scale is used |
+| Height of a sloping plane at the camera | 1/2,048 unit | 32 bits. It can be far outside of the range of a stored height: up to 8,191 units from its point, at a rise of up to 8 to the east and to the north |
+| Depth | unit | walls: see "Limits of a view" |
 | Scale s = 4,096 x focal rows / depth | 16.16 | 129 to 32,700 |
-| Height above the eye in a draw list | 1/16 unit, s16 | within 2,047 units. Farther up or down, the edge is outside the picture |
+| Height that a texture hangs from, less the eye | 1/8 unit | needs 17 bits |
+| Height above the eye in a draw list | 1/16 unit, s16 | within 2,047 units; what is farther up or down is drawn as if it were there |
 | Horizon | row | 1 to 128 |
 
 Focal rows are 128 (tall) and 73.14 (wide).
@@ -68,8 +69,9 @@ Focal rows are 128 (tall) and 73.14 (wide).
 | `$38` | u16 | Start: piece |
 | `$3A` | 6 bytes | 0 |
 
-A pointer whose table is empty is all 0. The header itself is at any address that leaves it in one
-bank; whoever loads a level knows where.
+A pointer whose table is empty is all 0. Slopes, looks and object lists have no count: their pointers
+lead to the record with the lowest address, and are all 0 if nothing names one. The header itself is at
+any address that leaves it in one bank; whoever loads a level knows where.
 
 ## Rooms, 8 bytes each
 
@@ -82,11 +84,11 @@ The table is copied to Game Pak RAM when the level starts. From then on only the
 | 4 | u8 | Floor paint: light in bits 0-2, ramp in bits 4-7 |
 | 5 | u8 | Ceiling paint, the same |
 | 6 | s8 | Light change, -7 to 7. Added to the light of the room's floor, ceiling, walls and objects; the sum is limited to 0 to 7 |
-| 7 | u8 | Flags: bit 0 floor slopes, 1 ceiling slopes, 2 ceiling is sky, 3 floor is water, 4 floor is sky |
+| 7 | u8 | Flags: bit 0 floor slopes, 1 ceiling slopes, 2 ceiling is sky, 3 floor is water, 4 floor is sky. Bits 2 and 4 may change while the game runs |
 
 - A sky has light 0, whatever its paint and the light change say. Its ramp counts.
 - Where the ceiling is not above the floor, the room is shut there and nothing of it is seen.
-- Sky and water do not slope. A floor is not both sky and water.
+- Sky and water may slope. A floor is not both sky and water.
 
 ## Planes, 4 bytes for each room
 
@@ -103,10 +105,15 @@ does not slope. The flag in the room and an address other than 0 always go toget
 | 6 | s16 | y of a point where the plane has the height stored in the room |
 
 With both rises g in 1/4,096, the height at (x, y) is the room's height + ((x - x0) g_east +
-(y - y0) g_north) / 4,096. Several rooms may share a slope.
+(y - y0) g_north) / 4,096: the sum of both products is rounded down once, to a multiple of
+1/2,048 unit. At every corner of the room the result is within the range of a height. The point is
+at most 4,095 units in x and in y from every corner of every room that uses the slope, so that
+products of 16 x 16 bits are enough there. Several rooms may share a slope. A slope does not move
+with its room.
 
-Two planes that meet at a side can differ by rounding. The engine treats heights that differ by at
-most 1/4 unit there as equal, and draws no wall between them.
+Two planes that meet at a side can differ by rounding. If at least one of them slopes and they differ by
+at most 1/4 unit at both ends of the side, the engine treats them as equal there, and draws no wall
+between them. Otherwise it uses both as they are.
 
 ## Pieces, 8 bytes each
 
@@ -133,7 +140,7 @@ corner of the first.
 | 6 | u16 | Address of its look |
 | 8 | s16 | Texels along the side, from its corner to the next. Negative: the texture runs backwards, so it is seen mirrored |
 | 10 | u8 | Texel position across, at its corner |
-| 11 | u8 | Light in bits 0-2 |
+| 11 | u8 | Light in bits 0-2; of an opening, light of the part below it in bits 3-5; bit 6: the light change of the room does not count here |
 
 Link:
 
@@ -148,12 +155,17 @@ Link:
 - **Wall** (0): solid. Nothing is seen through it, and there is no piece on the other side. A wall
   that can be seen through from one side only is kind 0 on its solid side and kind 2 or 3 on the
   other one.
-- **Cut** (1): both pieces belong to the same room, and there is nothing between them. It never blocks.
+- **Cut** (1): both pieces belong to the same room, and there is nothing between them. It never blocks:
+  bits 13 and 14 are 0.
 - **Opening** (2, 3): above it is a wall if the other room's ceiling is lower, below it one if the
-  other floor is higher. There is none above between two sky ceilings, and none below between two sky
-  floors.
+  other floor is higher. The opening is what is left between them. Between two sky ceilings there is no
+  wall above, and the opening has no upper end: what is behind it can rise above the ceiling of this
+  room. A see-through wall in it reaches up to the ceiling of the room that it is seen from. The same
+  holds below between two sky floors. Both pieces may belong to the same room.
 
-Kinds 0, 2 and 3 set bits 13 and 14 as the level wants. A wall blocks both, even if its bits say no.
+Kinds 0, 2 and 3 set bits 13 and 14 as the level wants. They count for whoever leaves the side's own piece
+there, so partners may differ. A wall blocks both, even if its bits say no. In walls and cuts, bits
+3-5 of byte 11 are 0.
 
 ## Looks, 6, 12 or 18 bytes each
 
@@ -162,10 +174,14 @@ three: above, below, inside.
 
 | At | Type | Meaning |
 |---|---|---|
-| 0 | u16 | Texture; 0 if this part can never be seen |
-| 2 | u16 | Texture scale |
+| 0 | u16 | Texture |
+| 2 | u16 | Texture scale; 0 if this part can never be seen |
 | 4 | u8 | Texel position down, at the height that it hangs from |
 | 5 | u8 | Flags |
+
+A part that can never be seen is six bytes of 0. All others have a scale in its range. A flat picture
+always has a texture. If a changing texture has the current word 0 in Game Pak RAM, the parts that
+use it are gone: a see-through wall is not drawn and blocks nothing.
 
 Texture:
 
@@ -179,7 +195,7 @@ Flags:
 
 | Bits | Meaning |
 |---|---|
-| 0-2 | Hangs from: 0 ceiling, 1 floor of its own room; 2 ceiling, 3 floor of the other room; 4 the lower of the two ceilings, 5 the higher of the two floors |
+| 0-2 | Hangs from: 0 ceiling, 1 floor of its own room; 2 ceiling, 3 floor of the other room; 4 the lower of the two ceilings, 5 the higher of the two floors; 6 the upper edge of the object, always and only in flat pictures |
 | 3 | Upside down |
 | 4 | Changing texture: bits 0-5 of the texture word, plus 64 x bits 5-7 of these flags, are its number. Bits 6-11 of the word keep their meaning, bits 12-15 are 0 |
 | 5-7 | See bit 4; otherwise 0 |
@@ -189,11 +205,15 @@ Flags:
   down, it is 63 minus the whole part of that.
 - The texel column is position across + the whole texels of the part + the share of the texels along,
   modulo 64.
-- If a part with texture 0 is seen after all, the engine fills it with the ramp of the room's floor.
+- If a part of six bytes of 0 is seen after all, the plane next to it covers it: the ceiling above an
+  opening, the floor below one and on a wall.
 - A see-through wall fills its opening. Its texture is stored as see-through (below).
-- Up to 2 texels per unit are allowed along a side, as well as down.
+- Along a side there are at most 2 texels per unit, wherever its corners move to; whoever writes a level
+  rounds down. Along a flat picture, 32 texels are always allowed. Down, the scale keeps it below 2.
+- At a repeat of a texture, up to 2 rows can show the texel column next to the right one.
 
-Sides may share a look, also between walls and openings if the parts at its start fit.
+Sides may share a look. A side may begin at any part of one and reads as many parts as it needs from
+there, so a wall can use a part of an opening's look.
 
 ## Changing textures, 4 bytes each
 
@@ -203,13 +223,14 @@ current word of each is in Game Pak RAM.
 | At | Type | Meaning |
 |---|---|---|
 | 0 | u16 | Texture word of its first picture; bits 6-11 are 0 |
-| 2 | u8 | Number of pictures, 1 to 64. They lie in slots that follow each other; after slot 15 comes slot 8 of the next bank |
-| 3 | u8 | Ticks for which each picture is shown, at 30 a second; 0 if only the game changes it |
+| 2 | u8 | Number of pictures, 1 to 64, in bits 0-6. They lie in slots that follow each other; after slot 15 comes slot 8 of the next bank. Bit 7: they are shown forwards, then backwards, and so on |
+| 3 | u8 | Ticks for which each picture is shown, at 30 a second; 0 if only the game changes it, to another one of these pictures (a switch has 2) or to 0 |
 
 ## Moving corners, 4 bytes each
 
-x (s16), y (s16): where it is when the level starts. Copied to Game Pak RAM. Every side that begins
-at such a corner refers to the same number.
+x (s16), y (s16): where it is when the level starts. Copied to Game Pak RAM. All sides
+that begin there, going from partner to partner around the corner, refer to the same number. A side of
+another room that only has the same x and y does not have to. Pieces of different rooms may overlap.
 
 ## Objects, 16 bytes each
 
@@ -231,6 +252,9 @@ comes with M5.
 Flags: bit 0 flat, 1 mirrored (only if facing the viewer), 2 seen from its front only (only if flat),
 3 blocks whoever walks, 4 blocks shots.
 
+The upper edge is above the lower one. The ends of a flat object differ, and its right end is within the
+range of a position, too.
+
 The front of a flat object is the side on which someone stands who sees its left end on the left. From
 behind, it is seen mirrored.
 
@@ -242,12 +266,24 @@ The picture may be a part of a 64x64 texture.
 
 ## Object lists
 
-Object numbers (u16), then `$FFFF`. Each piece lists every object that touches it, so one object can
-be in several lists. The order has no meaning.
+Object numbers (u16), then `$FFFF`. The order has no meaning. No list is empty or names an object twice.
+Pieces may share a list or the end of one.
+
+Seen from above, a flat object is the line between its ends, and one that faces the viewer is the circle
+around its middle with half its width as radius. An object is in the list of the piece in which its middle
+lies, and of all pieces that are reached from there through cuts and openings that it touches. One shared
+point is enough, and heights do not count. It is in no other list, because the engine draws whatever a list
+names. The middle may lie up to 3 units behind a wall. In each piece, an object takes the light change
+of that piece's room.
+
+An object that is partly in a wall is drawn in front of it if its middle is on the room's side of the
+wall. A flat object is cut at the floor and at the ceiling of the room in which it is drawn, one that
+faces the viewer is not.
 
 ## Pictures, 8 bytes each
 
-One table for the whole ROM, not for a level.
+One table for the whole ROM, not for a level. Whoever loads a level knows where it is and how many
+pictures it has.
 
 | At | Type | Meaning |
 |---|---|---|
@@ -257,6 +293,10 @@ One table for the whole ROM, not for a level.
 | 4 | u8 | Columns, 1 to 64 |
 | 5 | u8 | Rows, 1 to 64 |
 | 6 | u16 | 0; animation comes with M6 |
+
+The picture is stretched over the whole object: its first column at the left edge as the viewer sees it,
+or at the right edge if the object is mirrored, its first row at the upper edge. First column + columns and
+first row + rows are at most 64.
 
 ## Textures, 4,096 bytes each
 
@@ -277,33 +317,65 @@ What a door, lift, moving wall or lamp may change while the game runs:
 
 | Thing | May change | What must stay true |
 |---|---|---|
-| Room | both heights, both paints, light change | heights stay in range |
+| Room | both heights, both paints, light change, both sky flags | heights stay in range, also at the corners if it slopes |
 | Moving corner | x, y | every piece that uses it stays convex and clockwise |
-| Changing texture | the word | it names a stored texture |
+| Changing texture | the word | it names a stored texture, or is 0 |
 
-Everything else is fixed. In particular flags, slopes, links and looks never change. A room with a
-moving corner does not slope. A texture stretches with a side whose corner moves.
+Everything else is fixed. In particular the other flags, slopes, links and looks never change. A room
+with a moving corner may slope, but its slope stays where it is; the converter makes such rooms level.
+A texture stretches with a side whose corner moves.
 
 ## What every level keeps to
 
 1. All counts, ranges and "is 0" above hold, and every address points at a whole record of its kind.
-2. Every piece is convex and has an area above 0, with its corners clockwise. Three corners in a row
-   may lie on one line. No side has length 0.
+   Records do not overlap, but several can name the same one.
+2. Every piece is convex and has an area above 0, with its corners clockwise. Any number of corners
+   in a row may lie on one line. No side has length 0 or runs back over another one.
 3. A side of kind 1, 2 or 3 from A to B has exactly one partner from B to A in the piece that its
-   link names. That partner links back. Cuts pair with cuts, kind 3 with kind 3, kind 2 with kind 2.
+   link names. That partner links back. Cuts pair with cuts only; kinds 2 and 3 pair with either.
    The exception is a wall that is seen through from one side: its partner is of kind 0 and links to
    none.
 4. Partners share their corners exactly, moving corners by number.
 5. The pieces of one room do not overlap.
-6. A look has as many parts as each side that uses it needs. A wall hangs from 0 or 1 only.
-7. The start is inside its piece, and between its floor and its ceiling.
-8. Every object is in the list of each piece that it touches.
+6. Each side finds as many parts as it needs from the address of its look on. A wall hangs from 0 or 1 only.
+7. The start is inside its piece or on its edge, above its floor and below its ceiling.
+8. Every object is in the lists that "Object lists" says, and in no other.
+9. The rules that stand only in the text above hold, too: on sky and water, slope flags, cuts,
+   texels per unit, the point of a slope and computed heights.
+
+## Limits of a view
+
+The engine draws every view, but not always exactly:
+
+- Walls are drawn at depths from 16.1 units (tall) or 9.2 (wide) to 4,064 or 2,322. A nearer wall is
+  drawn 2, 4 or 8 times as far away and as large, as long as that leaves its texture scale at 2,048
+  or more. So at 1 texel per unit it is exact down to 2.0 (tall) or 1.15 (wide) units. Outside of
+  this, the nearest legal scale is used: the outline is right, the texture is not.
+- Objects that face the viewer are not drawn if their middle is nearer than 16 units.
+- Directions are rounded to 1/4,096 of a turn.
+- A draw list has 8 KB; a view has at most 48 things that are drawn later (objects and see-through
+  walls) with 640 columns together, and enters at most 256 pieces. What is over a limit is left out,
+  and what stays open is filled with one dark colour.
+
+## What the format leaves out
+
+Things of the player's levels that have no place in it:
+
+- Pictures that lie flat on a floor (59 in the six levels, 44 of them block the way)
+- Objects that hang upside down and face the viewer (13); they are drawn upright
+- A visibility for each room (51% of the rooms have one)
+- Rooms that turn for ever; they stand still
+- Colour swaps: a swapped texture is stored as a texture of its own
 
 ## Levels as text, for tests
 
 `tests/formats/*.txt` hold levels typed by hand. `;` starts a comment that runs to the end of the
 line. `@10:8000` says that what follows starts at address `$8000` of bank `$10`. Everything else is bytes, two hexadecimal
-digits each, separated by spaces. The header is at the first place named.
+digits each, separated by spaces or line ends. Letters may be small. The header is at the first place named.
+
+No byte is named twice, and none lies past the end of its bank. Every byte that is named is in a record.
+All others are 0 and in none. The ROM ends with the last bank named. Textures and pictures are left out;
+a check of such a level does not ask for them.
 
 ## Where the choices come from
 
@@ -314,6 +386,7 @@ digits each, separated by spaces. The header is at the first place named.
 | Slope up to 8 | Steepest one measured: 6 |
 | 640 rooms, 2,047 pieces, 32 sides, 256 moving corners | Most measured: 557, 999, 16, 188 |
 | Textures hang from the stored height, not from the corner of a sloping wall | Measured: of 52 pairs of neighbouring walls under sloping ceilings, all have the shift that this needs |
-| One scale across for all parts of a side | 51 of 9,702 openings would need two; the converter resizes a texture for them |
+| One scale across for all parts of a side | Up to 66 of 9,702 openings would need two; the converter resizes a texture for them |
+| 12 bytes for a side | Tried: all corners of a piece first, then links and looks. It would save less than 5% of the 3D work |
 
-With these records the six levels take 349 KB of the 352 KB set aside for them.
+With these records the six levels take just under the 352 KB set aside for them.

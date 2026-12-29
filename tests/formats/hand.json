@@ -1,0 +1,234 @@
+{
+  "about": "What a correct reader finds in hand.txt. Written from the plan of the level, not from its bytes. Lengths and positions are in units, scales in texels per unit, texel positions in texels, slopes as rise per unit. null means none.",
+  "conventions": {
+    "hangs_from": "own ceiling, own floor, other ceiling, other floor, lower ceiling, higher floor, or object top; hangs_at is that stored height for each side that uses the look, in the order of used_by",
+    "light_shown": "light plus the light change of the room, limited to 0 to 7; 0 for a sky. Without the change if keeps_light is true",
+    "side": "from is its corner, to is the corner of the next side; piece and side numbers start at 0"
+  },
+
+  "header": {
+    "version": 1,
+    "at": "10:9000",
+    "counts": {"rooms": 6, "pieces": 7, "objects": 3, "moving_corners": 2, "changing_textures": 2},
+    "tables": {
+      "rooms": "10:9040", "planes": "10:9070", "pieces": "10:9088", "moving_corners": "10:90C0", "changing_textures": "10:90C8",
+      "objects": "13:8000"
+    },
+    "banks_only": {"slopes": "13", "looks": "12", "object_lists": "14"}
+  },
+  "start": {"x": -160, "y": -32, "z": 40.25, "angle": 24576, "degrees": 135, "piece": 1},
+
+  "rooms": [
+    {"name": "hall", "floor": 0, "ceiling": 160,
+     "floor_light": 2, "floor_ramp": 3, "ceiling_light": 3, "ceiling_ramp": 5, "light_change": 0,
+     "floor_light_shown": 2, "ceiling_light_shown": 3,
+     "flags": {"floor_slopes": false, "ceiling_slopes": false, "ceiling_sky": false, "floor_water": false, "floor_sky": false},
+     "floor_slope": null, "ceiling_slope": null, "shut": false, "pieces": [0, 1]},
+    {"name": "ramp", "floor": 16, "ceiling": 120,
+     "floor_light": 1, "floor_ramp": 4, "ceiling_light": 4, "ceiling_ramp": 5, "light_change": 1,
+     "floor_light_shown": 2, "ceiling_light_shown": 5,
+     "flags": {"floor_slopes": true, "ceiling_slopes": true, "ceiling_sky": false, "floor_water": false, "floor_sky": false},
+     "floor_slope": {"at": "13:8108", "east": 0.25, "north": 0, "x": 0, "y": 64,
+       "samples": [{"x": 0, "y": 128, "height": 16}, {"x": 128, "y": 0, "height": 48}, {"x": 64, "y": 32, "height": 32}]},
+     "ceiling_slope": {"at": "13:8100", "east": 0.125, "north": -0.0625, "x": 128, "y": 0,
+       "samples": [{"x": 0, "y": 0, "height": 104}, {"x": 0, "y": 128, "height": 96}, {"x": 128, "y": 128, "height": 112}, {"x": 128, "y": 0, "height": 120}]},
+     "shut": false, "pieces": [2]},
+    {"name": "door", "floor": 0, "ceiling": 0,
+     "floor_light": 3, "floor_ramp": 2, "ceiling_light": 5, "ceiling_ramp": 2, "light_change": 0,
+     "floor_light_shown": 3, "ceiling_light_shown": 5,
+     "flags": {"floor_slopes": false, "ceiling_slopes": false, "ceiling_sky": false, "floor_water": false, "floor_sky": false},
+     "floor_slope": null, "ceiling_slope": null, "shut": true, "pieces": [3]},
+    {"name": "vault", "floor": -16, "ceiling": 96,
+     "floor_light": 5, "floor_ramp": 14, "ceiling_light": 4, "ceiling_ramp": 6, "light_change": 5,
+     "floor_light_shown": 0, "ceiling_light_shown": 7,
+     "flags": {"floor_slopes": false, "ceiling_slopes": false, "ceiling_sky": false, "floor_water": false, "floor_sky": true},
+     "floor_slope": null, "ceiling_slope": null, "shut": false, "pieces": [4]},
+    {"name": "yard", "floor": 8, "ceiling": 192,
+     "floor_light": 2, "floor_ramp": 7, "ceiling_light": 6, "ceiling_ramp": 15, "light_change": -3,
+     "floor_light_shown": 0, "ceiling_light_shown": 0,
+     "flags": {"floor_slopes": false, "ceiling_slopes": false, "ceiling_sky": true, "floor_water": false, "floor_sky": false},
+     "floor_slope": null, "ceiling_slope": null, "shut": false, "pieces": [5]},
+    {"name": "pool", "floor": -8.5, "ceiling": 160,
+     "floor_light": 1, "floor_ramp": 9, "ceiling_light": 0, "ceiling_ramp": 15, "light_change": -1,
+     "floor_light_shown": 0, "ceiling_light_shown": 0,
+     "flags": {"floor_slopes": false, "ceiling_slopes": false, "ceiling_sky": true, "floor_water": true, "floor_sky": false},
+     "floor_slope": null, "ceiling_slope": null, "shut": false, "pieces": [6]}
+  ],
+
+  "pieces": [
+    {"room": 0, "sides_at": "11:8000", "objects": [1],
+     "corners": [[-248.5, 120.125], [0, 128], [0, 0], [-128, 0], [-256, 0]],
+     "corners_on_one_line": [2, 3, 4],
+     "sides": [
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "A", "texels_along": 249, "texel_at_start": 0, "light": 2, "light_below": 0, "keeps_light": false, "light_shown": 2},
+       {"kind": "opening", "neighbour": 2, "neighbour_side": 3, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "A", "texels_along": 128, "texel_at_start": 8.25, "light": 1, "light_below": 5, "keeps_light": false, "light_shown": 1},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": true, "blocks_shots": true, "moving_corner": null, "look": "A", "texels_along": 128, "texel_at_start": 0, "light": 3, "light_below": 0, "keeps_light": false, "light_shown": 3},
+       {"kind": "cut", "neighbour": 1, "neighbour_side": 4, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": null, "texels_along": null, "texel_at_start": null, "light": null, "light_shown": null},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "A", "texels_along": 120, "texel_at_start": 0, "light": 0, "light_below": 0, "keeps_light": false, "light_shown": 0}
+     ]},
+    {"room": 0, "sides_at": "11:8041", "objects": [0, 1],
+     "corners": [[-128, 0], [-128, -64], [-128, -128], [-256, -128], [-256, 0]],
+     "corners_on_one_line": [0, 1, 2],
+     "sides": [
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "A", "texels_along": 64, "texel_at_start": 0, "light": 2, "light_below": 0, "keeps_light": false, "light_shown": 2},
+       {"kind": "opening", "neighbour": 3, "neighbour_side": 0, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "E", "texels_along": 64, "texel_at_start": 0, "light": 2, "light_below": 0, "keeps_light": false, "light_shown": 2},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "A", "texels_along": 128, "texel_at_start": 0, "light": 4, "light_below": 0, "keeps_light": false, "light_shown": 4},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "A", "texels_along": 128, "texel_at_start": 32, "light": 1, "light_below": 0, "keeps_light": false, "light_shown": 1},
+       {"kind": "cut", "neighbour": 0, "neighbour_side": 3, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": null, "texels_along": null, "texel_at_start": null, "light": null, "light_shown": null}
+     ]},
+    {"room": 1, "sides_at": "11:8080", "objects": [],
+     "corners": [[0, 128], [128, 128], [128, 0], [0, 0]],
+     "corners_on_one_line": null,
+     "sides": [
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "C", "texels_along": 64, "texel_at_start": 0, "light": 0, "light_below": 0, "keeps_light": false, "light_shown": 1},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "C", "texels_along": 64, "texel_at_start": 0, "light": 1, "light_below": 0, "keeps_light": false, "light_shown": 2},
+       {"kind": "opening", "neighbour": 5, "neighbour_side": 0, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "B", "texels_along": 128, "texel_at_start": 0, "light": 0, "light_below": 0, "keeps_light": false, "light_shown": 1},
+       {"kind": "opening", "neighbour": 0, "neighbour_side": 1, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "B", "texels_along": 128, "texel_at_start": 0, "light": 0, "light_below": 0, "keeps_light": false, "light_shown": 1}
+     ]},
+    {"room": 2, "sides_at": "11:80C0", "objects": [],
+     "corners": [[-128, -128], [-128, -64], [-112, -64], [-112, -128]],
+     "corners_on_one_line": null,
+     "sides": [
+       {"kind": "opening", "neighbour": 1, "neighbour_side": 1, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "B", "texels_along": 64, "texel_at_start": 0, "light": 0, "light_below": 0, "keeps_light": false, "light_shown": 0},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "C", "texels_along": 8, "texel_at_start": 0, "light": 3, "light_below": 0, "keeps_light": false, "light_shown": 3},
+       {"kind": "opening", "neighbour": 4, "neighbour_side": 0, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "B", "texels_along": 64, "texel_at_start": 0, "light": 0, "light_below": 0, "keeps_light": false, "light_shown": 0},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "C", "texels_along": 8, "texel_at_start": 0, "light": 3, "light_below": 0, "keeps_light": false, "light_shown": 3}
+     ]},
+    {"room": 3, "sides_at": "11:8100", "objects": [],
+     "corners": [[-112, -128], [-112, -64], [0, 0], [0, -128]],
+     "corners_on_one_line": null,
+     "sides": [
+       {"kind": "opening", "neighbour": 3, "neighbour_side": 2, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "F", "texels_along": 64, "texel_at_start": 0, "light": 2, "light_below": 0, "keeps_light": false, "light_shown": 7},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": true, "blocks_shots": true, "moving_corner": null, "look": "K", "texels_along": 129, "texel_at_start": 0.5, "light": 0, "light_below": 0, "keeps_light": true, "light_shown": 0},
+       {"kind": "opening", "neighbour": 5, "neighbour_side": 3, "seen_through_from_this_side_only": true, "blocks_walkers": true, "blocks_shots": true, "moving_corner": null, "look": "G", "texels_along": 128, "texel_at_start": 0, "light": 1, "light_below": 0, "keeps_light": false, "light_shown": 6},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "J", "texels_along": 112, "texel_at_start": 0, "light": 7, "light_below": 0, "keeps_light": false, "light_shown": 7}
+     ]},
+    {"room": 4, "sides_at": "11:8140", "objects": [2],
+     "corners": [[0, 0], [128, 0], [128, -128], [0, -128]],
+     "corners_on_one_line": null,
+     "sides": [
+       {"kind": "opening", "neighbour": 2, "neighbour_side": 2, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "H", "texels_along": 128, "texel_at_start": 0, "light": 3, "light_below": 0, "keeps_light": false, "light_shown": 0},
+       {"kind": "see-through", "neighbour": 6, "neighbour_side": 3, "blocks_walkers": true, "blocks_shots": false, "moving_corner": null, "look": "I", "texels_along": 128, "texel_at_start": 0, "light": 4, "light_below": 7, "keeps_light": true, "light_shown": 4},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": 1, "look": "C", "texels_along": 64, "texel_at_start": 16, "light": 5, "light_below": 0, "keeps_light": false, "light_shown": 2},
+       {"kind": "wall", "neighbour": null, "solid_side_of": {"piece": 4, "side": 2}, "blocks_walkers": true, "blocks_shots": true, "moving_corner": null, "look": "D", "texels_along": 160, "texel_at_start": 0, "light": 2, "light_below": 0, "keeps_light": false, "light_shown": 0}
+     ]},
+    {"room": 5, "sides_at": "11:8180", "objects": [],
+     "corners": [[128, 0], [256, 0], [272, -120], [128, -128]],
+     "corners_on_one_line": null,
+     "sides": [
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "C", "texels_along": 64, "texel_at_start": 0, "light": 1, "light_below": 0, "keeps_light": false, "light_shown": 0},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": false, "blocks_shots": false, "moving_corner": null, "look": "A", "texels_along": 121, "texel_at_start": 0, "light": 2, "light_below": 0, "keeps_light": false, "light_shown": 1},
+       {"kind": "wall", "neighbour": null, "blocks_walkers": true, "blocks_shots": true, "moving_corner": 0, "look": "A", "texels_along": 144, "texel_at_start": 0, "light": 3, "light_below": 0, "keeps_light": false, "light_shown": 2},
+       {"kind": "see-through", "neighbour": 5, "neighbour_side": 1, "mirrored": true, "blocks_walkers": true, "blocks_shots": false, "moving_corner": 1, "look": "I", "texels_along": -128, "texel_at_start": 0, "light": 4, "light_below": 0, "keeps_light": false, "light_shown": 3}
+     ]}
+  ],
+  "notes_on_blocking": "blocks_walkers and blocks_shots are the stored bits. A side of kind wall blocks both all the same.",
+
+  "looks": {
+    "A": {"at": "12:8000", "used_by": [[0, 0], [0, 1], [0, 2], [0, 4], [1, 0], [1, 2], [1, 3], [6, 1], [6, 2]],
+      "note": "used by walls, which take the first part only, and by the opening [0, 1]",
+      "parts": [
+        {"bank": "20", "slot": 8, "changing": null, "columns_to_add": 0, "scale": 1, "position_down": 0, "hangs_from": "own ceiling", "hangs_at": [160, 160, 160, 160, 160, 160, 160, 160, 160], "upside_down": false},
+        {"bank": "20", "slot": 11, "changing": null, "columns_to_add": 0, "scale": 1, "position_down": 0, "hangs_from": "other floor", "hangs_at": [null, 16, null, null, null, null, null, null, null], "upside_down": false}]},
+    "B": {"at": "12:800C", "used_by": [[2, 2], [2, 3], [3, 0], [3, 2]],
+      "parts": [null, null]},
+    "C": {"at": "12:8018", "used_by": [[2, 0], [2, 1], [3, 1], [3, 3], [5, 2], [6, 0]],
+      "parts": [
+        {"bank": "20", "slot": 9, "changing": null, "columns_to_add": 0, "scale": 0.5, "position_down": 32.5, "hangs_from": "own floor", "hangs_at": [16, 16, 0, 0, 8, -8.5], "upside_down": false}]},
+    "D": {"at": "12:801E", "used_by": [[5, 3]],
+      "parts": [
+        {"bank": "20", "slot": 9, "changing": null, "columns_to_add": 5, "scale": 1.25, "position_down": 4, "hangs_from": "own ceiling", "hangs_at": [192], "upside_down": true}]},
+    "E": {"at": "12:8024", "used_by": [[1, 1]],
+      "parts": [
+        {"bank": "20", "slot": 10, "changing": null, "columns_to_add": 0, "scale": 0.5, "position_down": 0, "hangs_from": "other ceiling", "hangs_at": [0], "upside_down": false},
+        null]},
+    "F": {"at": "12:8030", "used_by": [[4, 0]],
+      "parts": [
+        {"bank": "20", "slot": 10, "changing": null, "columns_to_add": 0, "scale": 0.5, "position_down": 0, "hangs_from": "other ceiling", "hangs_at": [0], "upside_down": false},
+        {"bank": "20", "slot": 11, "changing": null, "columns_to_add": 0, "scale": 1, "position_down": 0, "hangs_from": "other floor", "hangs_at": [0], "upside_down": false}]},
+    "G": {"at": "12:803C", "used_by": [[4, 2]],
+      "parts": [
+        null,
+        {"bank": "20", "slot": 11, "changing": null, "columns_to_add": 32, "scale": 1, "position_down": 63.75, "hangs_from": "other floor", "hangs_at": [8], "upside_down": false}]},
+    "H": {"at": "12:8048", "used_by": [[5, 0]],
+      "parts": [
+        {"bank": "20", "slot": 9, "changing": null, "columns_to_add": 0, "scale": 1, "position_down": 0, "hangs_from": "lower ceiling", "hangs_at": [120], "upside_down": false},
+        {"bank": "20", "slot": 11, "changing": null, "columns_to_add": 0, "scale": 0.75, "position_down": 1, "hangs_from": "higher floor", "hangs_at": [16], "upside_down": false}]},
+    "I": {"at": "12:8054", "used_by": [[5, 1], [6, 3]],
+      "parts": [
+        null,
+        {"bank": "20", "slot": 11, "changing": null, "columns_to_add": 0, "scale": 1, "position_down": 0, "hangs_from": "higher floor", "hangs_at": [8, 8], "upside_down": false},
+        {"bank": "21", "slot": 12, "changing": null, "columns_to_add": 0, "scale": 0.625, "position_down": 0, "hangs_from": "higher floor", "hangs_at": [8, 8], "upside_down": false, "see_through": true}]},
+    "J": {"at": "12:8066", "used_by": [[4, 3]],
+      "parts": [
+        {"bank": null, "slot": null, "changing": 0, "columns_to_add": 8, "scale": 1, "position_down": 0, "hangs_from": "own ceiling", "hangs_at": [96], "upside_down": false}]},
+    "K": {"at": "12:806C", "used_by": [[4, 1]],
+      "parts": [
+        {"bank": null, "slot": null, "changing": 1, "columns_to_add": 0, "scale": 1, "position_down": 0, "hangs_from": "own floor", "hangs_at": [-16], "upside_down": false}]}
+  },
+
+  "walls_seen_at_openings": {
+    "about": "For each opening: from and to height of the wall above, the wall below and the see-through wall, at the side's own corner and at the next corner. null: none there. Between two skies the opening reaches to the ceiling of the room that it is seen from. Piece 3 is shut, so nothing of it is seen; its sides have none.",
+    "sides": [
+      {"side": [0, 1], "at_start": {"above": [96, 160], "below": [0, 16]}, "at_end": {"above": [104, 160], "below": [0, 16]}},
+      {"side": [1, 1], "at_start": {"above": [0, 160], "below": null}, "at_end": {"above": [0, 160], "below": null}},
+      {"side": [2, 2], "at_start": {"above": null, "below": null}, "at_end": {"above": null, "below": null}},
+      {"side": [2, 3], "at_start": {"above": null, "below": null}, "at_end": {"above": null, "below": null}},
+      {"side": [4, 0], "at_start": {"above": [0, 96], "below": [-16, 0]}, "at_end": {"above": [0, 96], "below": [-16, 0]}},
+      {"side": [4, 2], "at_start": {"above": null, "below": [-16, 8]}, "at_end": {"above": null, "below": [-16, 8]}},
+      {"side": [5, 0], "at_start": {"above": [104, 192], "below": [8, 16]}, "at_end": {"above": [120, 192], "below": [8, 48]}},
+      {"side": [5, 1], "at_start": {"above": null, "below": null, "inside": [8, 192]}, "at_end": {"above": null, "below": null, "inside": [8, 192]}},
+      {"side": [6, 3], "at_start": {"above": null, "below": [-8.5, 8], "inside": [8, 160]}, "at_end": {"above": null, "below": [-8.5, 8], "inside": [8, 160]}}
+    ]
+  },
+
+  "texel_samples": {
+    "about": "Column and row of the texture at a point of a side: along is the distance from the side's corner in units, z the height. Rows and columns are 0 to 63.75; for an upside-down part the row is whole.",
+    "points": [
+      {"side": [0, 1], "part": 0, "along": 64, "z": 150, "column": 8.25, "row": 10},
+      {"side": [0, 1], "part": 1, "along": 64, "z": 10, "column": 8.25, "row": 6},
+      {"side": [1, 1], "part": 0, "along": 32, "z": 32, "column": 32, "row": 48},
+      {"side": [2, 0], "part": 0, "along": 64, "z": 32, "column": 32, "row": 24.5},
+      {"side": [4, 1], "part": 0, "along": 0, "z": 0, "column": 0.5, "row": 48},
+      {"side": [4, 2], "part": 1, "along": 16, "z": 0, "column": 48, "row": 7.75},
+      {"side": [4, 3], "part": 0, "along": 0, "z": 90, "column": 8, "row": 6},
+      {"side": [5, 0], "part": 0, "along": 32, "z": 150, "column": 32, "row": 34},
+      {"side": [5, 0], "part": 1, "along": 32, "z": 12, "column": 32, "row": 4},
+      {"side": [5, 2], "part": 0, "along": 32, "z": 24, "column": 32, "row": 24.5},
+      {"side": [5, 3], "part": 0, "along": 32, "z": 184, "column": 45, "row": 49},
+      {"side": [5, 1], "part": 2, "along": 32, "z": 24, "column": 32, "row": 54},
+      {"side": [6, 3], "part": 2, "along": 32, "z": 24, "column": 32, "row": 54}
+    ]
+  },
+
+  "changing_textures": [
+    {"number": 0, "pictures": [{"bank": "22", "slot": 14}, {"bank": "22", "slot": 15}, {"bank": "23", "slot": 8}], "back_and_forth": true, "ticks": 6, "changed_by": "time"},
+    {"number": 1, "pictures": [{"bank": "24", "slot": 8}, {"bank": "24", "slot": 9}], "back_and_forth": false, "ticks": 0, "changed_by": "game"}
+  ],
+
+  "moving_corners": [
+    {"number": 0, "x": 272, "y": -120, "sides_that_begin_there": [[6, 2]]},
+    {"number": 1, "x": 128, "y": -128, "sides_that_begin_there": [[5, 2], [6, 3]]}
+  ],
+
+  "objects": [
+    {"number": 0, "kind": "flat", "left_end": [-255.5, -96], "right_end": [-255.5, -32], "dx": 0, "dy": 64, "z_low": 64, "z_high": 96,
+     "flat_picture": "12:8072", "light": 1, "light_shown": 1, "mirrored": false, "front_only": true, "front_faces": "east", "blocks_walkers": false, "blocks_shots": false, "in_lists_of_pieces": [1]},
+    {"number": 1, "kind": "facing the viewer", "middle": [-192, 0], "half_width": 12, "z_low": 0, "z_high": 48,
+     "picture": 3, "light": 2, "light_shown": 2, "mirrored": false, "front_only": false, "blocks_walkers": true, "blocks_shots": true, "in_lists_of_pieces": [0, 1]},
+    {"number": 2, "kind": "facing the viewer", "middle": [64, -64], "half_width": 8, "z_low": 8, "z_high": 40,
+     "picture": 0, "light": 5, "light_shown": 2, "mirrored": true, "front_only": false, "blocks_walkers": false, "blocks_shots": false, "in_lists_of_pieces": [5]}
+  ],
+
+  "object_lists": [
+    {"piece": 0, "at": "14:FFF8", "objects": [1]},
+    {"piece": 1, "at": "14:FFF2", "objects": [0, 1]},
+    {"piece": 5, "at": "14:FFFC", "objects": [2]}
+  ],
+
+  "flat_pictures": [
+    {"at": "12:8072", "bank": "21", "slot": 15, "changing": null, "columns_to_add": 0, "scale": 1, "position_down": 16, "hangs_from": "object top", "hangs_at": 96, "upside_down": false,
+     "texels_along": 64, "texel_at_left_end": 0, "see_through": true,
+     "samples": [{"from_left_end": 16, "z": 80, "column": 16, "row": 32}]}
+  ]
+}

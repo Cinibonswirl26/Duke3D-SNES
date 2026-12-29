@@ -186,22 +186,20 @@ far:                           ; far: R = 2^22/s, then u
   add r0
   recip_row
 scaled:
+  lms r6,(V_IK)
+  with r13
+  fmult
+  sms (V_ROWS),r13              ; rows per texel, 6.10. RAM is busy for a while now
   add r11                       ; plus the offset, above it only the light
   swap
   lsr
   lsr
   iwt r4,#$0FC0
   and r4                        ; r0 = texture column * 64
-  lms r6,(V_IK)
-  with r13
-  fmult
-  sms (V_ROWS),r13
   lms r6,(V_K)
   from r9
   to r6
-  lmult
-  with r4
-  add r4                        ; carry = half
+  lmult                         ; carry = bit 15, half of what r6 counts
   with r6
   adc #0                        ; r6 = texels per row, 8.8, rounded
   with r7
@@ -234,10 +232,12 @@ lit:
   from r8
   add r8
   add r0
+.if !flipped
   to r8
   lsr
   with r8
   lsr                           ; r8 = v, 0-63
+.endif
   not
   lsr
   to r6
@@ -247,11 +247,12 @@ lit:
 .endif
   with r8
   add r14
-  with r13
+  from r13
   fmult
-  inc r13                       ; r13 = rows until then
+  inc r0                        ; r0 = rows until then
   from r10
   romb
+  iwt r13,#pixel
 .if masked
   inc r4                        ; texels are stored plus 1, and 0 is transparent
 .endif
@@ -261,20 +262,17 @@ lit:
   inc r9
 .endif
   move r6,r4                    ; r6 = shade
-run:                       ; r12 = rows left
-  from r13
-  sub r12
-  bcs last
-  with r13                      ; (first half of a MOVE, on both paths)
-  to r12
-  with r0
-last:
-  to r4                         ; r4 < 0: so many rows remain after this run
+run:                       ; r12 = rows left, r0 = rows until the texture repeats
   to r14
-  merge
-  iwt r13,#pixel           ; while the first texel is read
+  merge                         ; the first texel is read during the next lines
   with r8
   add r9
+  to r4
+  sub r12                       ; r4 < 0: so many rows remain after this run
+  bcs last
+  with r0                       ; (first half of a MOVE; no harm on the other path)
+  to r12
+last:
 .if masked
 .ifdef WIDE
   getb
@@ -350,19 +348,28 @@ pixel:
 repeat:
   with r8
   sub r9
-  iwt r0,#$4000                 ; step back by one repeat
+  iwt r4,#$4000                 ; step back by one repeat
   with r8
 .if flipped
-  add r0
+  add r4
+  from r8
+  add r8
 .else
-  sub r0
+  sub r4
+  from r8
+  not
+  add r0
 .endif
-  lms r0,(V_ROWS)
-  lsr
-  to r13
-  lsr
+  add r0
+  asr                           ; how far the last run went beyond the texture, or fell short
+  asr                           ; of its end, below 0 or above
+  add r4                        ; texels left before it repeats again
+  move r4,r6
+  lms r6,(V_ROWS)
+  fmult
+  move r6,r4
   bra run
-  inc r13
+  inc r0
 .endmacro
 
 .align 16

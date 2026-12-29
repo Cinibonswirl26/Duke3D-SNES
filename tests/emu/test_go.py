@@ -60,6 +60,12 @@ class GoRenderer(unittest.TestCase):
                     lists.append((r.horizon, r.out))
                 self.compare(shape, lists)
 
+    def test_every_kind_of_list(self):
+        for shape in test_draw.SHAPES:
+            with self.subTest(shape):
+                for lists in test_draw.all_lists(shape, 2).values():
+                    self.compare(shape, [(horizon - 1, commands) for horizon, commands in lists])
+
 
 if __name__ == "__main__":
     unittest.main()

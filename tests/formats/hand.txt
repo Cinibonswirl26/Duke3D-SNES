@@ -1,0 +1,203 @@
+; A level typed by hand from docs/formats.md, version 1. What it must read as is in hand.json.
+;
+; Map (units, x to the east, y to the north). Six rooms, seven pieces.
+;
+;   y  128  +--------------------+-----------+
+;           | piece 0            | piece 2   |
+;           | room 0, hall       | room 1    |
+;           |                    | ramp      |
+;   y    0  +---cut---+----------+-----------+--------------+
+;           | piece 1 |  solid /              | piece 6      \
+;           | room 0  |     /    | piece 5   : room 5, pool  \
+;           |         +--+ p. 4  | room 4    : sky, water     |
+;           |         |3 | room 3| yard, sky :                |
+;   y -128  +---------+--+-------+-----------*----------------*  (x 272, y -120)
+;       x -256     -128 -112     0          128              256
+;
+;   piece 3 is room 2, a shut door. ":" is a see-through wall. "*" are the moving corners 1 and 0.
+;   The side at x = 0 between room 3 and room 4 can be seen through from room 3 only.
+;
+; Banks: $10 header, rooms, planes, pieces, moving corners, changing textures. $11 sides.
+;        $12 looks and flat picture. $13 objects and slopes. $14 object lists.
+; Textures that the level names, not stored in this file (4,096 bytes each):
+;        bank $20 slots 8, 9, 10, 11; bank $22 slots 14, 15; bank $23 slot 8; bank $24 slots 8, 9;
+;        as see-through: bank $21 slots 12, 15.
+; Pictures that the level names: numbers 0 and 3. Their table is not part of a level.
+;
+; In the comments: u = units, tx = texels, lt = light, "->" goes to the next corner.
+
+; ------------------------------------------------------------------ header, 64 bytes
+@10:9000
+01 00           ; $00 version 1
+06 00           ; $02 6 rooms
+07 00           ; $04 7 pieces
+03 00           ; $06 3 objects
+40 90 10 00     ; $08 rooms             at $10:9040
+70 90 10 00     ; $0C planes            at $10:9070
+88 90 10 00     ; $10 pieces            at $10:9088
+00 81 13 00     ; $14 slopes            in bank $13 (first one at $8100)
+00 80 12 00     ; $18 looks             in bank $12 (first one at $8000)
+00 80 13 00     ; $1C objects           at $13:8000
+F2 FF 14 00     ; $20 object lists      in bank $14 (first one at $FFF2)
+C0 90 10 00     ; $24 moving corners    at $10:90C0
+C8 90 10 00     ; $28 changing textures at $10:90C8
+02 00           ; $2C 2 moving corners
+02 00           ; $2E 2 changing textures
+00 FB           ; $30 start x -160 u
+00 FF           ; $32 start y  -32 u
+42 01           ; $34 start z   40.25 u, the eye
+00 60           ; $36 start angle 24,576 = 135 degrees = north-west
+01 00           ; $38 start in piece 1
+00 00 00 00 00 00 ; $3A nothing
+
+; ------------------------------------------------------------------ rooms, 8 bytes each
+; floor, ceiling, floor paint, ceiling paint, light change, flags
+@10:9040
+00 00  00 05  32  53  00  00  ; room 0 hall:  floor 0, ceiling 160; floor lt 2 ramp 3; ceiling lt 3 ramp 5; change 0; flat
+80 00  C0 03  41  54  01  03  ; room 1 ramp:  floor 16, ceiling 120 (at their points); floor lt 1 ramp 4; ceiling lt 4 ramp 5; change +1; floor and ceiling slope
+00 00  00 00  23  25  00  00  ; room 2 door:  floor 0, ceiling 0, so it is shut; floor lt 3 ramp 2; ceiling lt 5 ramp 2; change 0
+80 FF  00 03  E5  64  05  10  ; room 3 vault: floor -16, ceiling 96; floor is sky, ramp 14 (its lt 5 does not count); ceiling lt 4 ramp 6; change +5, so the ceiling gets 9, limited to 7
+40 00  00 06  72  F6  FD  04  ; room 4 yard:  floor 8, ceiling 192; floor lt 2 ramp 7; ceiling is sky, ramp 15 (its lt 6 does not count); change -3, so the floor gets -1, limited to 0
+BC FF  00 05  91  F0  FF  0C  ; room 5 pool:  floor -8.5, ceiling 160; floor is water, lt 1 ramp 9; ceiling is sky, ramp 15; change -1
+
+; ------------------------------------------------------------------ planes, 4 bytes for each room
+; slope of the floor, slope of the ceiling, in bank $13
+@10:9070
+00 00  00 00    ; room 0 does not slope
+08 81  00 81    ; room 1: floor $13:8108, ceiling $13:8100
+00 00  00 00    ; room 2 does not slope
+00 00  00 00    ; room 3 does not slope
+00 00  00 00    ; room 4 does not slope
+00 00  00 00    ; room 5 does not slope
+
+; ------------------------------------------------------------------ pieces, 8 bytes each
+; first side, bank of the sides, number of sides, room, object list (bank $14)
+@10:9088
+00 80  11  05  00 00  F8 FF   ; piece 0: sides at $11:8000, 5 of them, room 0, objects at $14:FFF8
+41 80  11  05  00 00  F2 FF   ; piece 1: sides at $11:8041 (an odd address), 5, room 0, objects at $14:FFF2
+80 80  11  04  01 00  00 00   ; piece 2: sides at $11:8080, 4, room 1, no objects
+C0 80  11  04  02 00  00 00   ; piece 3: sides at $11:80C0, 4, room 2, no objects
+00 81  11  04  03 00  00 00   ; piece 4: sides at $11:8100, 4, room 3, no objects
+40 81  11  04  04 00  FC FF   ; piece 5: sides at $11:8140, 4, room 4, objects at $14:FFFC
+80 81  11  04  05 00  00 00   ; piece 6: sides at $11:8180, 4, room 5, no objects
+
+; ------------------------------------------------------------------ moving corners, 4 bytes each
+@10:90C0
+80 08  40 FC    ; corner 0 starts at (272, -120): only piece 6 has it
+00 04  00 FC    ; corner 1 starts at (128, -128): pieces 5 and 6 share it
+
+; ------------------------------------------------------------------ changing textures, 4 bytes each
+@10:90C8
+22 E0  83  06   ; number 0: animated, 3 pictures back and forth, 6 ticks each: $22 slot 14, $22 slot 15, $23 slot 8
+24 80  02  00   ; number 1: a switch, 2 pictures, only the game changes it: $24 slot 8, $24 slot 9
+
+; ------------------------------------------------------------------ sides, 12 bytes each, a cut 6
+; x, y, link, look (bank $12), texels along, texel position across, light
+
+@11:8000
+; piece 0, the north part of the hall. (0,0), (-128,0) and (-256,0) lie on one line
+3C F8  C1 03  FF 07  00 80  90 0F  00  02  ; side 0 (-248.5,120.125) -> (0,128): wall; look A; 249 tx; from tx 0; lt 2
+00 00  00 04  02 10  00 80  00 08  21  29  ; side 1 (0,128) -> (0,0): opening to piece 2; look A; 128 tx; from tx 8.25; lt 1, below 5
+00 00  00 00  FF 67  00 80  00 08  00  03  ; side 2 (0,0) -> (-128,0): wall, its bits say that it blocks walkers and shots; look A; 128 tx; from tx 0; lt 3
+00 FC  00 00  01 08                        ; side 3 (-128,0) -> (-256,0): cut to piece 1
+00 F8  00 00  FF 07  00 80  80 07  00  00  ; side 4 (-256,0) -> (-248.5,120.125): wall; look A; 120 tx; from tx 0; lt 0
+
+@11:8041
+; piece 1, the south part of the hall. (-128,0), (-128,-64) and (-128,-128) lie on one line
+00 FC  00 00  FF 07  00 80  00 04  00  02  ; side 0 (-128,0) -> (-128,-64): wall; look A; 64 tx; from tx 0; lt 2
+00 FC  00 FE  03 10  24 80  00 04  00  02  ; side 1 (-128,-64) -> (-128,-128): opening to piece 3, the door; look E; 64 tx; from tx 0; lt 2
+00 FC  00 FC  FF 07  00 80  00 08  00  04  ; side 2 (-128,-128) -> (-256,-128): wall; look A; 128 tx; from tx 0; lt 4
+00 F8  00 FC  FF 07  00 80  00 08  80  01  ; side 3 (-256,-128) -> (-256,0): wall; look A; 128 tx; from tx 32; lt 1
+00 F8  00 00  00 08                        ; side 4 (-256,0) -> (-128,0): cut to piece 0
+
+@11:8080
+; piece 2, the ramp
+00 00  00 04  FF 07  18 80  00 04  00  00  ; side 0 (0,128) -> (128,128): wall; look C; 64 tx; from tx 0; lt 0
+00 04  00 04  FF 07  18 80  00 04  00  01  ; side 1 (128,128) -> (128,0): wall; look C; 64 tx; from tx 0; lt 1
+00 04  00 00  05 10  0C 80  00 08  00  00  ; side 2 (128,0) -> (0,0): opening to piece 5; look B, nothing to see; 128 tx; from tx 0; lt 0
+00 00  00 00  00 10  0C 80  00 08  00  00  ; side 3 (0,0) -> (0,128): opening to piece 0; look B, nothing to see; 128 tx; from tx 0; lt 0
+
+@11:80C0
+; piece 3, the door
+00 FC  00 FC  01 10  0C 80  00 04  00  00  ; side 0 (-128,-128) -> (-128,-64): opening to piece 1; look B, nothing to see; 64 tx; from tx 0; lt 0
+00 FC  00 FE  FF 07  18 80  80 00  00  03  ; side 1 (-128,-64) -> (-112,-64): wall; look C; 8 tx; from tx 0; lt 3
+80 FC  00 FE  04 10  0C 80  00 04  00  00  ; side 2 (-112,-64) -> (-112,-128): opening to piece 4; look B, nothing to see; 64 tx; from tx 0; lt 0
+80 FC  00 FC  FF 07  18 80  80 00  00  03  ; side 3 (-112,-128) -> (-128,-128): wall; look C; 8 tx; from tx 0; lt 3
+
+@11:8100
+; piece 4, the vault
+80 FC  00 FC  03 10  30 80  00 04  00  02  ; side 0 (-112,-128) -> (-112,-64): opening to piece 3, the door; look F; 64 tx; from tx 0; lt 2
+80 FC  00 FE  FF 67  6C 80  10 08  02  40  ; side 1 (-112,-64) -> (0,0): wall, blocks walkers and shots; look K, the switch; 129 tx; from tx 0.5; lt 0, whatever the room's light change
+00 00  00 00  05 70  3C 80  00 08  00  01  ; side 2 (0,0) -> (0,-128): opening to piece 5, blocks walkers and shots; its partner is a solid wall; look G; 128 tx; from tx 0; lt 1
+00 00  00 FC  FF 07  66 80  00 07  00  07  ; side 3 (0,-128) -> (-112,-128): wall; look J, animated; 112 tx; from tx 0; lt 7
+
+@11:8140
+; piece 5, the yard
+00 00  00 00  02 10  48 80  00 08  00  03  ; side 0 (0,0) -> (128,0): opening to piece 2; look H; 128 tx; from tx 0; lt 3
+00 04  00 00  06 38  54 80  00 08  00  7C  ; side 1 (128,0) -> moving corner 1: see-through opening to piece 6, blocks walkers but not shots; look I; 128 tx; from tx 0; lt 4, below 7, whatever the room's light change
+01 00  00 00  FF 87  18 80  00 04  40  05  ; side 2 moving corner 1 -> (0,-128): wall; look C; 64 tx; from tx 16; lt 5
+00 00  00 FC  FF 67  1E 80  00 0A  00  02  ; side 3 (0,-128) -> (0,0): wall, blocks walkers and shots: the solid side of piece 4 side 2; look D; 160 tx; from tx 0; lt 2
+
+@11:8180
+; piece 6, the pool
+00 04  00 00  FF 07  18 80  00 04  00  01  ; side 0 (128,0) -> (256,0): wall; look C; 64 tx; from tx 0; lt 1
+00 08  00 00  FF 07  00 80  90 07  00  02  ; side 1 (256,0) -> moving corner 0: wall; look A; 121 tx; from tx 0; lt 2
+00 00  00 00  FF E7  00 80  00 09  00  03  ; side 2 moving corner 0 -> moving corner 1: wall, blocks walkers and shots; look A; 144 tx; from tx 0; lt 3
+01 00  00 00  05 B8  54 80  00 F8  00  04  ; side 3 moving corner 1 -> (128,0): see-through opening to piece 5, blocks walkers but not shots; look I; -128 tx, so mirrored; from tx 0; lt 4
+
+; ------------------------------------------------------------------ looks, 6 bytes for each part
+; texture, scale, texel position down, flags
+@12:8000
+; look A at $8000, walls and an opening
+20 80  00 40  00  00  ; wall or above: $20 slot 8, 1 tx per u, from tx 0, hangs from its own ceiling
+20 B0  00 40  00  03  ; below:         $20 slot 11, 1 tx per u, from tx 0, hangs from the floor of the other room
+; look B at $800C, an opening with nothing to see
+00 00  00 00  00  00  ; above: can never be seen
+00 00  00 00  00  00  ; below: can never be seen
+; look C at $8018, walls
+20 90  00 20  82  01  ; wall:  $20 slot 9, 0.5 tx per u, from tx 32.5, hangs from its own floor
+; look D at $801E, a wall
+60 91  00 50  10  08  ; wall:  $20 slot 9, 5 columns to add, 1.25 tx per u, from tx 4, hangs from its own ceiling, upside down
+; look E at $8024, the door from the hall
+20 A0  00 20  00  02  ; above: $20 slot 10, 0.5 tx per u, from tx 0, hangs from the ceiling of the other room, so it goes up with the door
+00 00  00 00  00  00  ; below: can never be seen, both floors are at 0
+; look F at $8030, the door from the vault
+20 A0  00 20  00  02  ; above: $20 slot 10, 0.5 tx per u, from tx 0, hangs from the ceiling of the other room
+20 B0  00 40  00  03  ; below: $20 slot 11, 1 tx per u, from tx 0, hangs from the floor of the other room
+; look G at $803C, from the vault into the yard
+00 00  00 00  00  00  ; above: can never be seen, the yard is higher
+20 B8  00 40  FF  03  ; below: $20 slot 11, 32 columns to add, 1 tx per u, from tx 63.75, hangs from the floor of the other room
+; look H at $8048, from the yard to the ramp
+20 90  00 40  00  04  ; above: $20 slot 9, 1 tx per u, from tx 0, hangs from the lower of the two ceilings (120, the ramp's stored one)
+20 B0  00 30  04  05  ; below: $20 slot 11, 0.75 tx per u, from tx 1, hangs from the higher of the two floors (16, the ramp's stored one)
+; look I at $8054, the see-through wall from both of its sides
+00 00  00 00  00  00  ; above:  can never be seen, both ceilings are sky
+20 B0  00 40  00  05  ; below:  $20 slot 11, 1 tx per u, from tx 0, hangs from the higher of the two floors (8); only the pool sees it
+21 C0  00 28  00  05  ; inside: $21 slot 12, 0.625 tx per u, from tx 0, hangs from the higher of the two floors (8)
+; look J at $8066, a wall
+00 02  00 40  00  10  ; wall:  changing texture 0, 8 columns to add, 1 tx per u, from tx 0, hangs from its own ceiling
+; look K at $806C, a wall
+01 00  00 40  00  11  ; wall:  changing texture 1, 1 tx per u, from tx 0, hangs from its own floor
+
+; ------------------------------------------------------------------ flat picture, 10 bytes
+@12:8072
+21 F0  00 40  40  06  00 04  00  00  ; $21 slot 15, 1 tx per u, from tx 16 at the upper edge of the object; 64 tx along, from tx 0
+
+; ------------------------------------------------------------------ objects, 16 bytes each
+; x, y, lower z, upper z, half width or dx, dy, picture or address of the flat picture, light, flags
+@13:8000
+04 F8  00 FD  00 02  00 03  00 00  00 02  72 80  01  05  ; object 0: flat, left end (-255.5,-96), right end (-255.5,-32), z 64 to 96; flat picture $12:8072; lt 1; seen from its front only
+00 FA  00 00  00 00  80 01  60 00  00 00  03 00  02  18  ; object 1: faces the viewer, middle (-192,0) on the cut, z 0 to 48, half width 12; picture 3; lt 2; blocks walkers and shots
+00 02  00 FE  40 00  40 01  40 00  00 00  00 00  05  02  ; object 2: faces the viewer, middle (64,-64), z 8 to 40, half width 8; picture 0; lt 5; mirrored
+
+; ------------------------------------------------------------------ slopes, 8 bytes each
+; rise to the east, rise to the north, x and y of the point that has the stored height
+@13:8100
+00 02  00 FF  00 04  00 00  ; ceiling of room 1: 1/8 up to the east, 1/16 down to the north; 120 at (128,0)
+00 04  00 00  00 00  00 02  ; floor of room 1:   1/4 up to the east, 0 to the north; 16 at (0,64)
+
+; ------------------------------------------------------------------ object lists, up to the last byte of the bank
+@14:FFF2
+00 00  01 00  FF FF  ; piece 1: objects 0 and 1
+01 00  FF FF         ; piece 0: object 1
+02 00  FF FF         ; piece 5: object 2

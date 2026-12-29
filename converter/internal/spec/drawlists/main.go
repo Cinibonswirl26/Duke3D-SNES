@@ -49,6 +49,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if head[0] > 127 {
+			return fmt.Errorf("the horizon cannot be at row %d", head[0]+1)
+		}
 		picture.Draw(int(head[0]), list)
 		out.Write(picture.Pixels)
 		out.Write(picture.Painted)

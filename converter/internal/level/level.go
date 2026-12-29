@@ -18,8 +18,9 @@ const (
 	MaxRooms    = 640
 	MaxPieces   = 2047
 	MaxObjects  = 2047
-	MaxCorners  = 256 // that move
-	MaxChanging = 256 // textures
+	MaxCorners  = 256      // that move
+	MaxChanging = 256      // textures
+	SlopeReach  = 4095 * 8 // from the point of a slope to the corners of its rooms, along x and y
 	None        = -1
 )
 
@@ -86,6 +87,8 @@ type Side struct {
 	Along       int // 1/16 texel
 	Across      int // 1/4 texel
 	Light       int
+	LightBelow  int  // of the part below an opening
+	SameLight   bool // the room's light change does not count
 }
 
 // What a part of a wall hangs from.
@@ -117,7 +120,8 @@ func (t Texture) word() int { return t.Slot<<12 | t.Shift<<6 | t.Bank }
 type Changing struct {
 	First    Texture
 	Pictures int
-	Ticks    int // 0 if only the game changes it
+	Back     bool // they run back and forth
+	Ticks    int  // 0 if only the game changes it
 }
 
 type Object struct {
@@ -276,7 +280,7 @@ func (l *Level) Write(image *rom.Image) (rom.Pointer, Size, error) {
 			}
 			sides = append(sides, words(x, y, next|int(s.Kind)<<11|bit(s.Blocks, 13)|bit(s.BlocksShots, 14)|bit(s.Corner != None, 15))...)
 			if s.Kind != Cut {
-				sides = append(append(sides, words(int(lookAt.Address)+lookOf[[2]int{i, k}], s.Along)...), byte(s.Across), byte(s.Light))
+				sides = append(append(sides, words(int(lookAt.Address)+lookOf[[2]int{i, k}], s.Along)...), byte(s.Across), byte(s.Light|s.LightBelow<<3|bit(s.SameLight, 6)))
 			}
 		}
 		where, list := at(sides), 0
@@ -298,7 +302,7 @@ func (l *Level) Write(image *rom.Image) (rom.Pointer, Size, error) {
 		corners = append(corners, words(int(c.X), int(c.Y))...)
 	}
 	for _, c := range l.Changing {
-		changing = append(append(changing, words(c.First.word())...), byte(c.Pictures), byte(c.Ticks))
+		changing = append(append(changing, words(c.First.word())...), byte(c.Pictures|bit(c.Back, 7)), byte(c.Ticks))
 	}
 	header := words(Version, len(l.Rooms), len(l.Pieces), len(l.Objects))
 	for _, p := range []rom.Pointer{at(rooms), at(planes), at(pieces), slopeAt, lookAt, at(objects), listAt, at(corners), at(changing)} {

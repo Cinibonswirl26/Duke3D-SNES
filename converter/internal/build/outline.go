@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package build
+
+import (
+	"cmp"
+	"slices"
+
+	"slipway/internal/cells"
+	"slipway/internal/mapv7"
+)
+
+// segment is a part of a wall between two corners.
+type segment struct {
+	room, wall int
+	edge       cells.Edge // its Wall is the number of the segment
+	begin, end share      // where on its wall it lies
+	other      int        // the same segment seen from the other room, or none
+	gone       bool
+	solid      bool // its other side is gone
+	piece      int  // whose side it is
+}
+
+const none = -1
+
+// share is a part of a wall's length: of out of all.
+type share struct{ part, all int64 }
+
+type geometry struct {
+	m        *mapv7.Map
+	frame    frame
+	corner   []cells.Corner // where each wall begins
+	other    []int          // the wall on the other side, or none
+	before   [][]int        // the walls that end where each wall begins
+	owner    []int          // room of each wall
+	segments []segment
+	of       [][]int // segments of each room
+	only     []bool  // if not nil, the rooms that count; the others stay empty
+}
+
+func (g *geometry) counts(room int) bool { return g.only == nil || g.only[room] }
+
+// lay places all corners, with some of the movers at work.
+func lay(m *mapv7.Map, movers []mover) *geometry {
+	g := &geometry{m: m, frame: newFrame(m), corner: make([]cells.Corner, len(m.Walls)),
+		other: make([]int, len(m.Walls)), owner: make([]int, len(m.Walls)), of: make([][]int, len(m.Sectors))}
+	for r, s := range m.Sectors {
+		for i := int(s.FirstWall); i < int(s.FirstWall)+int(s.Walls); i++ {
+			g.owner[i] = r
+		}
+	}
+	g.before = make([][]int, len(m.Walls))
+	for i, w := range m.Walls {
+		g.before[w.Next] = append(g.before[w.Next], i)
+		p := g.frame.point(int64(w.X), int64(w.Y))
+		g.corner[i] = cells.At(p.X, p.Y)
+	}
+	for i, w := range m.Walls {
+		g.other[i] = none
+		if w.OtherWall >= 0 {
+			// both rooms must agree on it
+			o := &m.Walls[w.OtherWall]
+			if int(o.OtherWall) == i && g.corner[i] == g.corner[o.Next] && g.corner[w.Next] == g.corner[w.OtherWall] {
+				g.other[i] = int(w.OtherWall)
+			}
+		}
+	}
+	for _, v := range movers {
+		for _, i := range g.joined(v.walls) {
+			for k := range cells.Poses {
+				x, y := v.moment(k, int64(m.Walls[i].X), int64(m.Walls[i].Y))
+				g.corner[i][k] = g.frame.point(x, y)
+			}
+		}
+	}
+	return g
+}
+
+// joined returns all walls that begin at the same corners, going from room to room around each.
+func (g *geometry) joined(walls []int) []int {
+	seen := map[int]bool{}
+	var out []int
+	for todo := slices.Clone(walls); len(todo) > 0; {
+		i := todo[0]
+		todo = todo[1:]
+		if seen[i] {
+			continue
+		}
+		seen[i] = true
+		out = append(out, i)
+		if o := g.other[i]; o != none { // the next wall of the other room begins here, too
+			todo = append(todo, int(g.m.Walls[o].Next))
+		}
+		for _, k := range g.before[i] { // and so does the other side of the wall that ends here
+			if g.other[k] != none {
+				todo = append(todo, g.other[k])
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// between tells whether c lies on the line from a to b at every moment.
+func between(a, b, c cells.Corner) bool {
+	for k := range c {
+		if !cells.Between(a[k], b[k], c[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+// cut cuts every wall where a corner of the rooms on its two sides lies on it. Then it drops walls
+// that run out and straight back, and joins what lies on both sides of them.
+func (g *geometry) cut() {
+	m := g.m
+	on := make([]map[cells.Corner]bool, len(m.Walls)) // corners on each wall
+	corners := make([][]cells.Corner, len(m.Sectors))
+	known := make([]map[cells.Corner]bool, len(m.Sectors))
+	learn := func(room int, c cells.Corner) {
+		if known[room] == nil {
+			known[room] = map[cells.Corner]bool{}
+		}
+		if !known[room][c] {
+			known[room][c] = true
+			corners[room] = append(corners[room], c)
+		}
+	}
+	var walls []int
+	for i := range m.Walls {
+		learn(g.owner[i], g.corner[i])
+		if g.counts(g.owner[i]) {
+			walls = append(walls, i)
+		}
+	}
+	end := func(i int) cells.Corner { return g.corner[m.Walls[i].Next] }
+	for changed := true; changed; {
+		changed = false
+		for _, i := range walls {
+			rooms := []int{g.owner[i]}
+			if g.other[i] != none {
+				rooms = append(rooms, g.owner[g.other[i]])
+			}
+			for _, r := range rooms {
+				for _, c := range corners[r] {
+					if on[i][c] || !between(g.corner[i], end(i), c) {
+						continue
+					}
+					for _, k := range []int{i, g.other[i]} {
+						if k == none {
+							continue
+						}
+						if on[k] == nil {
+							on[k] = map[cells.Corner]bool{}
+						}
+						on[k][c] = true
+						learn(g.owner[k], c)
+					}
+					changed = true
+				}
+			}
+		}
+	}
+	first := make([]int, len(m.Walls)+1)
+	for i := range m.Walls {
+		first[i] = len(g.segments)
+		a, b := g.corner[i], end(i)
+		ends := []cells.Corner{a, b}
+		for c := range on[i] {
+			ends = append(ends, c)
+		}
+		// how far along the wall, measured on its longer axis when the level starts
+		far := func(c cells.Corner) int64 {
+			dx, dy := b[0].X-a[0].X, b[0].Y-a[0].Y
+			if max(dx, -dx) >= max(dy, -dy) {
+				return (c[0].X - a[0].X) * int64(cmp.Compare(dx, 0))
+			}
+			return (c[0].Y - a[0].Y) * int64(cmp.Compare(dy, 0))
+		}
+		slices.SortFunc(ends[1:], func(p, q cells.Corner) int { return cmp.Compare(far(p), far(q)) })
+		all := max(far(b), 1)
+		for k := range len(ends) - 1 {
+			n := len(g.segments)
+			g.segments = append(g.segments, segment{room: g.owner[i], wall: i, edge: cells.Edge{From: ends[k], To: ends[k+1], Wall: n},
+				begin: share{far(ends[k]), all}, end: share{far(ends[k+1]), all}, other: none, piece: none})
+		}
+	}
+	first[len(m.Walls)] = len(g.segments)
+	for i := range m.Walls {
+		if o := g.other[i]; o != none {
+			for n := first[i]; n < first[i+1]; n++ {
+				g.segments[n].other = first[o+1] - 1 - (n - first[i])
+			}
+		}
+		// a wall without length is nothing
+		if g.corner[i] == end(i) {
+			for n := first[i]; n < first[i+1]; n++ {
+				g.segments[n].gone = true
+			}
+		}
+	}
+	for r, s := range m.Sectors {
+		if !g.counts(r) {
+			continue
+		}
+		var edges []cells.Edge
+		for n := first[s.FirstWall]; n < first[int(s.FirstWall)+int(s.Walls)]; n++ {
+			if !g.segments[n].gone {
+				edges = append(edges, g.segments[n].edge)
+			}
+		}
+		stay, gone := cells.Unfold(edges)
+		for _, e := range stay {
+			g.of[r] = append(g.of[r], e.Wall)
+		}
+		for _, pair := range gone {
+			g.drop(pair[0].Wall, pair[1].Wall)
+		}
+	}
+}
+
+// drop takes away two segments that lie on each other. What was behind each of them now meets.
+func (g *geometry) drop(a, b int) {
+	A, B := &g.segments[a], &g.segments[b]
+	A.gone, B.gone = true, true
+	p, q := A.other, B.other
+	if p == b {
+		return
+	}
+	if p != none {
+		g.segments[p].other, g.segments[p].solid = q, q == none
+	}
+	if q != none {
+		g.segments[q].other, g.segments[q].solid = p, p == none
+	}
+}
+
+// outline returns the walls of a room.
+func (g *geometry) outline(room int) (out []cells.Edge) {
+	for _, n := range g.of[room] {
+		if !g.segments[n].gone {
+			out = append(out, g.segments[n].edge)
+		}
+	}
+	return out
+}

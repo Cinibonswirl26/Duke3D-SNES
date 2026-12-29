@@ -46,6 +46,16 @@ func NewView(name string, tables []byte) (*View, error) {
 	return v, nil
 }
 
+// WalkView returns a window shape that is good for finding out what is in view, but not for its colours.
+func WalkView(name string) (*View, error) {
+	tables := make([]byte, gradientAt+21*512)
+	for m := range 4096 {
+		r := min(32767, (1<<22+max(m, 1)-1)/max(m, 1))
+		tables[2*m], tables[2*m+1] = byte(r), byte(r>>8)
+	}
+	return NewView(name, tables)
+}
+
 func (v *View) reciprocal(m int) int { return int(v.Tables[2*m]) | int(v.Tables[2*m+1])<<8 }
 
 // Op is a command of a draw list.
@@ -107,6 +117,20 @@ func Bytes(list []Command) int {
 	return n
 }
 
+// Pack is the reverse of Parse.
+func Pack(list []Command) []uint16 {
+	var out []uint16
+	for _, c := range list {
+		out = append(append(out, uint16(c.Op)), c.W[:Words[c.Op]]...)
+		if c.Op == Later {
+			sub := Pack(c.Sub)
+			out[len(out)-1] = uint16(2 * len(sub))
+			out = append(out, sub...)
+		}
+	}
+	return append(out, uint16(Next))
+}
+
 // Parse reads the words of a list in which commands are numbered as above.
 func Parse(words []uint16) ([]Command, error) {
 	list, rest, err := parse(words, 0)
@@ -155,6 +179,7 @@ type saved struct {
 	x0          int
 	top, bottom []int
 	list        []Command
+	label       int32
 }
 
 // Picture is a picture that is being drawn. Rows are counted from 1.
@@ -163,7 +188,10 @@ type Picture struct {
 	Pixels  []byte // row 1 first, W bytes each
 	Painted []byte // how often walls, floors and ceilings drew each pixel
 	Counts  Counts
-	Horizon int // row, counted from 1
+	Horizon int     // row, counted from 1
+	Label   int32   // if Labels is not nil, every pixel of a wall, floor or ceiling gets the
+	Labels  []int32 // label that was set when it was drawn
+	Things  []int32 // the same for things that are drawn later
 
 	bank        func(int) []byte // the 32 KB of a ROM bank
 	top, bottom []int            // the window that is still open in each column
@@ -214,6 +242,7 @@ func (p *Picture) Draw(horizon int, list []Command) {
 func (p *Picture) DrawLater() {
 	for i := len(p.later) - 1; i >= 0; i-- {
 		p.window = &p.later[i]
+		p.Label = p.window.label
 		for k := range p.window.list {
 			p.Run(&p.window.list[k])
 		}
@@ -295,7 +324,7 @@ func (p *Picture) Run(c *Command) {
 		p.texture(rows, w[1:], c.Op != Flipped, c.Op != Masked)
 	case Later:
 		x0, n := int(w[0]&255), int(w[0]>>8)
-		p.later = append(p.later, saved{x0, append([]int(nil), p.top[x0:x0+n]...), append([]int(nil), p.bottom[x0:x0+n]...), c.Sub})
+		p.later = append(p.later, saved{x0, append([]int(nil), p.top[x0:x0+n]...), append([]int(nil), p.bottom[x0:x0+n]...), c.Sub, p.Label})
 		p.Counts.Later++
 		p.Counts.LaterColumns += n
 	case Window:
@@ -356,7 +385,7 @@ func (p *Picture) fill(part Op, word uint16, start, step int) {
 		for y := r.from; y < r.to; y++ {
 			k := (y-1)*p.W + p.x0 + i
 			p.Pixels[k] = p.Tables[at+y] - byte(word)
-			p.Painted[k]++
+			p.mark(k)
 		}
 	}
 }
@@ -401,17 +430,25 @@ func (p *Picture) texture(rows []span, w []uint16, masked, flipped bool) {
 				texel := int(bank[page|((at+step*j)&0xFFFF)>>8])
 				if !masked || texel >= shade {
 					p.Pixels[(y-1+j)*p.W+p.x0+i] = byte(texel - shade)
+					if masked && p.Things != nil {
+						p.Things[(y-1+j)*p.W+p.x0+i] = p.Label
+					}
 				}
 			}
 			y, at = y+m, at+step*m-back
-			until = repeat>>2 + 1
+			// texels left before the texture repeats again: 64, less what the last run went too far
+			left := 4 * at
+			if !flipped {
+				left = 4 * ^at
+			}
+			until = high(int(int16(left))>>2+0x4000, repeat) + 1
 			if y < r.to {
 				p.Counts.WallRepeats++
 			}
 		}
 		if !masked {
 			for y := r.from; y < r.to; y++ {
-				p.Painted[(y-1)*p.W+p.x0+i]++
+				p.mark((y-1)*p.W + p.x0 + i)
 			}
 		}
 	}
@@ -431,13 +468,20 @@ func (p *Picture) large(i int, r span, s, u, light, vh, scale, perTexel, tex int
 		for m := min(rows-128, r.to-y); m > 0; m-- {
 			k := (y-1)*p.W + p.x0 + i
 			p.Pixels[k] = bank[(at|texel&63)&0x7FFF] - byte(shade)
-			p.Painted[k]++
+			p.mark(k)
 			y++
 		}
 		texel, end = texel+1, end+tall
 	}
 	p.Counts.LargeColumns++
 	p.Counts.LargePixels += r.to - r.from
+}
+
+func (p *Picture) mark(k int) {
+	p.Painted[k]++
+	if p.Labels != nil {
+		p.Labels[k] = p.Label
+	}
 }
 
 func (p *Picture) sprite(w []uint16) {
@@ -459,6 +503,9 @@ func (p *Picture) sprite(w []uint16) {
 			texel := int(bank[(col|page)&0x7F00|at&0xFFFF>>8])
 			if texel >= shade {
 				p.Pixels[(y-1)*p.W+p.window.x0+i] = byte(texel - shade)
+				if p.Things != nil {
+					p.Things[(y-1)*p.W+p.window.x0+i] = p.Label
+				}
 			}
 			at += step
 		}

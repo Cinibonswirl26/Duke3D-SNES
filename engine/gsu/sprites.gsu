@@ -57,6 +57,34 @@ do_later:
   add r0
   next_command
 
+; The rest stays in the code cache from one object to the next.
+; Out: r3 = x0 | n << 8, r5 = its saved windows
+.align 16
+do_next:
+  cache
+  lms r5,(V_SP)
+  iwt r0,#SPR_STACK
+  cmp r5
+  bne @draw
+  nop
+  stop
+  nop
+@draw:
+  with r5
+  sub #4
+  sms (V_SP),r5
+  to r10
+  ldw (r5)
+  inc r5
+  inc r5
+  to r5
+  ldw (r5)
+  to r3
+  ldw (r10)
+  with r10
+  add #4
+  next_command
+
 ; Put the saved window back into the column records. In: r3 = x0 | n << 8, r5 = saved windows
 do_window:
   inc r10
@@ -87,34 +115,6 @@ do_window:
   stw (r1)
   iwt r15,#hot
   nop
-
-; The rest stays in the code cache from one object to the next.
-; Out: r3 = x0 | n << 8, r5 = its saved windows
-.align 16
-do_next:
-  cache
-  lms r5,(V_SP)
-  iwt r0,#SPR_STACK
-  cmp r5
-  bne @draw
-  nop
-  stop
-  nop
-@draw:
-  with r5
-  sub #4
-  sms (V_SP),r5
-  to r10
-  ldw (r5)
-  inc r5
-  inc r5
-  to r5
-  ldw (r5)
-  to r3
-  ldw (r10)
-  with r10
-  add #4
-  next_command
 
 do_sprite:
   inc r10
@@ -252,8 +252,13 @@ sprite_column:
   merge
   with r8
   add r9
+.ifdef WIDE
+  getb
+sprite_pixel:
+.else
 sprite_pixel:
   getb
+.endif
   to r14
   merge
   sub r6                        ; borrows if the texel is 0
@@ -265,7 +270,7 @@ sprite_pixel:
   with r1
   add r2
   loop
-  nop
+  getb
 .else
   loop
   inc r1
@@ -278,7 +283,7 @@ sprite_pixel:
   with r1
   add r2
   loop
-  nop
+  getb
 .else
   loop
   inc r1
@@ -299,3 +304,5 @@ sprite_next:
   nop
   iwt r15,#do_next
   nop
+sprites_end:
+.assert sprites_end - do_next <= 512, error, "the loops for later things must fit the code cache"
