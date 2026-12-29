@@ -249,6 +249,19 @@ func within(t *testing.T, limit time.Duration, what string, do func()) {
 	}
 }
 
+func TestFits(t *testing.T) {
+	for _, v := range []int64{-32768, 0, 32767} {
+		if !fits(cells.Point{X: v}) || !fits(cells.Point{Y: v}) {
+			t.Errorf("%d is a position", v)
+		}
+	}
+	for _, v := range []int64{-32769, 32768} {
+		if fits(cells.Point{X: v}) || fits(cells.Point{Y: v}) {
+			t.Errorf("%d is no position", v)
+		}
+	}
+}
+
 // A slope is as steep as the player's file says, and falls to the right of the first wall, seen on a
 // map whose y grows downwards. Here y grows upwards, so to the right of a wall to the east is south.
 func TestSlope(t *testing.T) {
@@ -337,7 +350,7 @@ func TestPaths(t *testing.T) {
 	// the moments that are looked at, with a late start and an early end
 	v := mover{at: shift(1024, 0), begin: 64, end: 32}
 	for k, want := range [cells.Poses]int64{256, 416, 576, 736, 896} { // 1,024 x (64 + 160 k / 4) / 256
-		if x, y := v.moment(k, 0, 5); x != want || y != 5 {
+		if x, y := v.moment(k, cells.Poses-1, 0, 5); x != want || y != 5 {
 			t.Errorf("at moment %d, the corner is at %d, %d, not %d", k, x, y, want)
 		}
 	}

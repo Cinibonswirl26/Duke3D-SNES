@@ -135,9 +135,11 @@ What the game's tags and effects do comes from public guides:
 - **Light** is (shade + 2) / 4, rounded down, 0 to 7.
 - **Rooms** are cut into convex pieces. Doors that are stored folded, with walls that lie on each other,
   start 1/64 of their way open or less, so that no piece is empty.
-- **Moving walls** must keep every piece convex at five moments of their way. If they do not, the
-  converter tries a way that starts later or stops earlier. If that fails too, the door rises instead.
-  Two sliding doors that belong together share the line where they meet.
+- **Moving walls** must keep every piece convex at five moments of their way, and what turns at three more
+  between each two of them. If they do not, the converter tries a way that starts later or stops earlier.
+  If that fails too, the door rises instead. Of two movers that are in each other's way, the one whose room
+  comes first in the map works, and the other one rises. Two sliding doors that belong together share the
+  line where they meet.
 - **Rooms that turn for ever** stand still: no fixed set of convex pieces survives a whole turn. Only
   the quarter turn of tag 30 is tried.
 - **Rooms that are blown open** are stored open. They start shut, at the height of their effect. A sky
@@ -159,6 +161,8 @@ What the game's tags and effects do comes from public guides:
   that would be missed least is shown by the one most like it: least seen, times how much the two differ.
 - **Blasts** move the floor or the ceiling, whichever is nearer to the effect.
 - **Objects** use the shift down, their own plus the picture's, but not the shift across. One whose size is 0
-  or whose height is out of range is left out. One that stands a little behind a wall is moved into its room.
+  or whose height is out of range is left out.
 - **Objects flat on a wall** show their picture without the outer 1/4 texel, because pictures share textures.
-- **Left out:** objects flat on the floor, and objects outside of all rooms.
+- **Left out:** objects flat on the floor, and objects more than 3 units outside of their room. One that is
+  nearer goes to the nearest place in its room. Walls within one room, with the same room on both sides, are
+  left out too; `slipway stats` counts those that can be seen or block.

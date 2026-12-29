@@ -210,7 +210,8 @@ Flags:
 - A see-through wall fills its opening. Its texture is stored as see-through (below).
 - Along a side there are at most 2 texels per unit, wherever its corners move to; whoever writes a level
   rounds down. Along a flat picture, 32 texels are always allowed. Down, the scale keeps it below 2.
-- At a repeat of a texture, up to 2 rows can show the texel column next to the right one.
+- At a repeat of a texture, up to 2 rows can show another texel column: the next one, or after the last of
+  each four columns the first of them.
 
 Sides may share a look. A side may begin at any part of one and reads as many parts as it needs from
 there, so a wall can use a part of an opening's look.
@@ -265,6 +266,7 @@ A part of a look (6 bytes; hangs from 6, the object's upper edge), then texels a
 mirrored), texel position across at its left end (u8), 0 (u8). The texture is stored as see-through.
 The picture may be a part of a 64x64 texture. Then a writer leaves out 1/4 texel at each edge, or
 rounding shows a line of what is beside it: 40 texels are 632 along, not 640, from the texel position 1 on.
+Even so, rounding can very rarely show one texel of what is beside it, at the edge of the picture only.
 
 ## Object lists
 
@@ -279,8 +281,10 @@ names. The middle may lie up to 3 units behind a wall. In each piece, an object 
 of that piece's room.
 
 An object that is partly in a wall is drawn in front of it if its middle is on the room's side of the
-wall. A flat object is cut at the floor and at the ceiling of the room in which it is drawn, one that
-faces the viewer is not. A flat object still shows if it hangs up to about 0.2 units behind its wall.
+wall. A flat object is cut at the floor and at the ceiling of the room in which it is drawn, but not at a
+sky. One that faces the viewer is not cut. Nor is it hidden by a nearer part of the floor or the ceiling of
+its room that belongs to another piece: it is drawn whole. A flat object still shows if it hangs up to
+about 0.2 units behind its wall.
 
 What is in the way of what, within a piece, goes by the lines of the objects as seen from above. Of two
 flat ones, that is in front which lies on the viewer's side of the other's line, or has the other one
@@ -361,6 +365,10 @@ The engine draws every view, but not always exactly:
   this, the nearest legal scale is used: the outline is right, the texture is not.
 - Objects that face the viewer are not drawn if their middle is nearer than 16 units.
 - Directions are rounded to 1/4,096 of a turn.
+- Where the floor and the ceiling of a room meet inside of a piece, a strip in front of that line can show
+  the ceiling where the floor should be.
+- On a steep slope the shade can be up to 7 steps wrong, mostly too dark near the horizon, because the
+  gradient that is drawn there cannot be moved far enough.
 - A draw list has 8 KB; a view has at most 48 things that are drawn later (objects and see-through
   walls) with 640 columns together, and enters at most 256 pieces. What is over a limit is left out,
   and what stays open is filled with one dark colour.
@@ -393,9 +401,9 @@ a check of such a level does not ask for them.
 | Limits of scale, texture scale, light, heights in a draw list | `engine/include/draw.inc`; the tests in `tests/emu/test_draw.py` reach them |
 | 1/8 unit for heights | One real level spans 5,248 units, which 1/16 does not hold in 16 bits. All 4,916 floors and ceilings of the six levels lie on whole units |
 | Slope up to 8 | Steepest one measured: 6 |
-| 640 rooms, 2,047 pieces, 32 sides, 256 moving corners | Most measured: 557, 999, 16, 188 |
+| 640 rooms, 2,047 pieces, 32 sides, 256 moving corners | Most measured: 557, 997, 16, 32 |
 | Textures hang from the stored height, not from the corner of a sloping wall | Measured: of 52 pairs of neighbouring walls under sloping ceilings, all have the shift that this needs |
 | One scale across for all parts of a side | Up to 66 of 9,702 openings would need two; the converter resizes a texture for them |
 | 12 bytes for a side | Tried: all corners of a piece first, then links and looks. It would save less than 5% of the 3D work |
 
-With these records the six levels take just under the 352 KB set aside for them.
+With these records the six levels take 352.5 of the 384 KB set aside for them.

@@ -26,17 +26,27 @@ func madeLevels(t *testing.T) ([]*level.Level, []*mapv7.Map) {
 	return e.Levels, levels
 }
 
-func black(int) []byte { return make([]byte, 0x8000) }
-
-// TestMadeViews compares views of the levels that are made by rules. The limits are those of
-// TestRealViews.
+// TestMadeViews compares views of the levels that are made by rules.
 func TestMadeViews(t *testing.T) {
-	levels, _ := madeLevels(t)
+	levels, maps := madeLevels(t)
 	for n, l := range levels {
+		limits := usual.with(labels, 1_000_000).with(things, 6_000)
+		if n == crowds(t, maps) { // where a whole row lies at the height of the eye
+			limits = limits.with(labels, 20_000)
+		}
 		for _, shape := range []string{"tall", "wide"} {
-			views(t, fmt.Sprintf("level %d %s", n+1, shape), l, shape, 200, black)
+			views(t, fmt.Sprintf("made level %d %s", n+1, shape), l, shape, 200, limits)
 		}
 	}
+}
+
+// crowds returns which of the levels has too much of everything.
+func crowds(t *testing.T, maps []*mapv7.Map) int {
+	n := slices.IndexFunc(maps, func(m *mapv7.Map) bool { return bytes.Equal(m.Write(), made.Crowds().Write()) })
+	if n < 0 {
+		t.Fatal("made.Crowds is not among the levels")
+	}
+	return n
 }
 
 // seen returns the camera of a sight. Places are taken from the start of the level, which both files hold.
@@ -57,37 +67,41 @@ func seen(t *testing.T, l *level.Level, m *mapv7.Map, s made.Sight, v *View) Cam
 // picture must have no gap, the walk must say what it left out, and what it drew must be right.
 func TestLimits(t *testing.T) {
 	levels, maps := madeLevels(t)
-	n := slices.IndexFunc(maps, func(m *mapv7.Map) bool { return bytes.Equal(m.Write(), made.Crowds().Write()) })
-	if n < 0 {
-		t.Fatal("made.Crowds is not among the levels")
-	}
+	n := crowds(t, maps)
 	l := levels[n]
+	limits := map[made.Limit]int{made.PieceCount: PieceLimit, made.ListLength: ListLimit, made.ThingCount: ThingLimit, made.ThingColumns: ColumnLimit}
 	over := map[made.Limit]int{}
 	for _, shape := range []string{"tall", "wide"} {
 		v := testView(shape)
+		probes := probeViews(v)
 		for _, s := range made.Sights() {
 			w := &Walker{View: v, Level: l, Images: make([]Image, 1024)}
 			for i := range w.Images {
 				w.Images[i] = Image{Slot: 8, Columns: 32, Rows: 32}
 			}
 			cam := seen(t, l, maps[n], s, v)
-			p, rays, bad := compare(w, black, cam, make([]int, 6))
+			p := shoot(w, cam)
+			away := p.away()
 			dark, wrong, unpainted := 0, 0, 0
-			near, far := math.Inf(1), 0. // the nearest place that is filled, and the farthest that is drawn
-			for i, painted := range p.Painted {
-				_, _, part := unlabel(p.Labels[i])
+			closest, far := math.Inf(1), 0. // the nearest place that is filled, and the farthest that is drawn
+			paint := p.probe(&probes).walls[columnProbe]
+			for i, n := range p.painted {
+				piece, _, part := unlabel(p.labels[i])
 				if part == Close {
-					near = min(near, rays[i].z)
+					closest = min(closest, p.rays[i].z)
 					dark++
-				} else if far = max(far, rays[i].z); bad[i] {
+					if floor := l.Rooms[l.Pieces[piece].Room].FloorPaint; int(paint[i]) != floor.Ramp<<4|15-7 {
+						t.Fatalf("what is left out has the ramp and the light %#x, not the darkest of ramp %d", paint[i], floor.Ramp)
+					}
+				} else if far = max(far, p.rays[i].z); away[i] > 1 {
 					wrong++
 				}
-				if painted != 1 {
+				if n != 1 {
 					unpainted++
 				}
 			}
 			t.Logf("%s: too many %s: list %d, later %d with %d columns, entered %d, left out %d; %d of %d pixels are filled",
-				shape, s.Over, w.Size, w.Later, w.Columns, w.Entered, w.LeftOut, dark, len(p.Painted))
+				shape, s.Over, w.Size, w.Later, w.Columns, w.Entered, w.LeftOut, dark, len(p.painted))
 			if err := valid(v, cam.Horizon, w.Images, w.List); err != nil {
 				t.Error(err)
 			}
@@ -105,26 +119,20 @@ func TestLimits(t *testing.T) {
 				w.Columns > LaterWidth || w.Entered > MaxEntered {
 				t.Errorf("the list has %d bytes and %d things with %d columns", Bytes(w.List), later, columns)
 			}
-			// one opening more would take at most this much
-			const most = 200
-			reached := map[made.Limit]bool{
-				made.ListLength:   w.Full && w.Size > ListBytes-most,
-				made.PieceCount:   w.Full && w.Entered == MaxEntered,
-				made.ThingCount:   w.LeftOut > 0 && w.Later == MaxLater,
-				made.ThingColumns: w.LeftOut > 0 && w.Columns > LaterWidth-v.W,
+			want := [Limits]bool{}
+			want[limits[s.Over]] = true
+			// one thing or part of a wall more would take at most this much
+			near := [Limits]bool{w.Entered == MaxEntered, w.Size > ListBytes-200, w.Later == MaxLater, w.Columns > LaterWidth-v.W}
+			if w.Reached != want || !near[limits[s.Over]] {
+				t.Errorf("too many %s: %v are reached, and used up %v", s.Over, w.Reached, near)
 			}
-			for limit, is := range reached {
-				if is != (limit == s.Over) {
-					t.Errorf("the limit of %s is reached: %v", limit, is)
-				}
-			}
-			if full := s.Over == made.ListLength || s.Over == made.PieceCount; w.Full != full || (w.LeftOut > 0) == full || (dark > 0) != full || dark > len(p.Painted)*2/3 {
+			if full := s.Over == made.ListLength || s.Over == made.PieceCount; w.Full != full || (w.LeftOut > 0) == full || (dark > 0) != full || dark > len(p.painted)*2/3 {
 				t.Errorf("full: %v, left out: %d, filled: %d", w.Full, w.LeftOut, dark)
 			}
 			// The steps of these passages are 1.5 units deep, and the nearest ones come first. Among equal rooms
 			// that is different: there also the floor right in front stays dark, since no edge of it is seen.
-			if s.Over == made.ListLength && near < far-2 {
-				t.Errorf("it is dark from %.1f units on, but something is drawn at %.1f", near, far)
+			if s.Over == made.ListLength && closest < far-2 {
+				t.Errorf("it is dark from %.1f units on, but something is drawn at %.1f", closest, far)
 			}
 			over[s.Over]++
 			if s.Over == made.ThingCount {

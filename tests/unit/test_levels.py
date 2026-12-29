@@ -50,7 +50,6 @@ THING_MIRRORED, THING_FLIPPED = 4, 8
 FIELD, UNSEEN_FIELD = 663, 230  # pictures of force fields
 EFFECTS, BLOWN_OPEN = range(1, 11), 13  # pictures of objects that only the game sees; the low tag of an effect
 STRETCHED = "parts of one side whose widths do not go together"
-WIDER = " (picture made wider)"
 ALIKE, HOLES = 3, 0.15          # largest mean difference of colours (0 to 63), and of the share of holes
 FAR = 64                        # a door that starts a little open: how far its walls may be from the map, 1/8 unit
 
@@ -362,8 +361,6 @@ class Rebuild:
         wall itself, the rest of the part below an opening may come from the wall on the other side."""
         wall, bad, excuses, exact = self.walls[w], [], [], False
         textured = [p for p in self.parts(side, w) if p[1] is not None and p[2] in self.game.pictures]
-        wider = any(self.game.pictures[picture][0].shape[0] < nearest(self.game.pictures[picture][0].shape[0])
-                    for _, _, picture, _ in textured)
         for name, part, picture, of in textured:
             from_below = bool(of.bits & FROM_BELOW)
             hangs = {"wall": ("own ceiling", "own floor"), "above": ("other ceiling", "own ceiling"),
@@ -381,11 +378,11 @@ class Rebuild:
             how = self.fits_across(side, part, wall, of, w0, t0, t1, length, moves)
             exact |= how == "exact"
             if how is None:
-                bad.append(f"{name}: texels across" + (WIDER if wider else ""))
+                bad.append(f"{name}: texels across")
             elif how != "exact":
                 excuses.append(how)
         if STRETCHED in excuses and not exact:
-            bad.append("texels along" + (WIDER if wider else ""))
+            bad.append("texels along")
         return bad, excuses
 
     @staticmethod
@@ -631,23 +628,13 @@ class MadeLevels(unittest.TestCase):
             for key, paints in found.paints.items():
                 cls.paints[key] |= paints
 
-    def differences(self, known):
-        """One line for each kind of difference, with an example; known: only what WIDER marks, or only the rest."""
-        return [f"{entry['Name']}: {what}: {len(where)} times, first {where[0]}"
-                for entry, found in zip(self.index["Levels"], self.levels)
-                for what, where in sorted(found.differences.items()) if (WIDER in what) == known]
-
     def test_no_rule_is_broken(self):
         self.assertEqual(self.broken, [])
 
     def test_everything_comes_from_the_map(self):
-        self.assertEqual(self.differences(known=False), [])
-
-    @unittest.expectedFailure
-    def test_wider_pictures(self):
-        """A picture that is made wider for its texture (48 texels to 64) is laid out as if it already had been
-        that wide. When that is right, take the mark away, and WIDER with it."""
-        self.assertEqual(self.differences(known=True), [])
+        self.assertEqual([f"{entry['Name']}: {what}: {len(where)} times, first {where[0]}"
+                          for entry, found in zip(self.index["Levels"], self.levels)
+                          for what, where in sorted(found.differences.items())], [])
 
     def test_enough_was_compared(self):
         for what, least in (("floor", 1000), ("ceiling", 1000), ("slope", 300), ("side", 8000), ("wall", 8000),

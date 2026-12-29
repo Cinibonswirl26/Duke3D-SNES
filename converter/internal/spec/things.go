@@ -12,23 +12,26 @@ import (
 // Objects are not drawn if they are nearer than this.
 const nearest = 16 << 17 // 16 units, in the unit of turned
 
-// later puts something off until the walls are drawn. It tells whether the limits leave room for it.
-func (w *Walker) later(x0, x1 int, sub ...Command) bool {
+// later puts something off until the walls are drawn, or leaves it out if the limits have no room for it.
+func (w *Walker) later(x0, x1 int, sub ...Command) {
 	c := command(Later, columns(x0, x1))
 	c.Sub = sub
-	if w.Later == MaxLater || w.Columns+x1-x0 > LaterWidth || !w.fits(Bytes([]Command{c})-2) {
+	over := [Limits]bool{ListLimit: !w.fits(Bytes([]Command{c}) - 2), ThingLimit: w.Later == MaxLater, ColumnLimit: w.Columns+x1-x0 > LaterWidth}
+	if over != [Limits]bool{} {
+		for i, is := range over {
+			w.Reached[i] = w.Reached[i] || is
+		}
 		w.LeftOut++
-		return false
+		return
 	}
 	w.Later++
 	w.Work.Things++
 	w.Columns += x1 - x0
 	w.add(c)
-	return true
 }
 
 // grate puts a see-through wall into an opening.
-func (w *Walker) grate(t *part, piece, side int, room, other *level.Room) {
+func (w *Walker) grate(t *part, piece, side int, room, other *level.Room, planes *[2]plane) {
 	s := &w.Level.Pieces[piece].Sides[side]
 	look := &s.Look[2]
 	if look.Scale == 0 || w.word(look) == 0 {
@@ -41,6 +44,12 @@ func (w *Walker) grate(t *part, piece, side int, room, other *level.Room) {
 	m := w.mapping(t, 4*int64(s.Across), int64(s.Along))
 	words := append([]int64{RowsOpen}, w.texture(t, m, look, w.hang(look.Hangs, room, other), light)...)
 	w.label(piece, side, Masked)
+	if room.Flags&other.Flags&(level.SkyCeiling|level.SkyFloor) != 0 {
+		// The opening goes on past the planes of this room, but the wall ends there.
+		words[0] = RowsUpper
+		w.later(t.x0, t.x1, command(Window), w.head(t, m, true), w.edges(t, Top, &planes[0], &planes[1])[0], masked(look, words))
+		return
+	}
 	w.later(t.x0, t.x1, command(Window), w.head(t, m, false), masked(look, words))
 }
 

@@ -73,9 +73,8 @@ func TestFlatObjects(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		black := make([]byte, 0x8000)
 		for _, shape := range []string{"tall", "wide"} {
-			views(t, name+" "+shape, e.Levels[0], shape, 400, func(int) []byte { return black })
+			views(t, name+" "+shape, e.Levels[0], shape, 400, usual.with(labels, 1_000_000))
 		}
 	}
 }

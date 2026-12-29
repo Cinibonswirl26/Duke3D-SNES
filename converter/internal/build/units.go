@@ -98,6 +98,9 @@ func (f frame) point(x, y int64) cells.Point {
 	return cells.Point{X: divide(x-f.x, 2), Y: divide(f.y-y, 2)}
 }
 
+// fits tells whether a place is within the range of positions.
+func fits(p cells.Point) bool { return min(p.X, p.Y) >= -32768 && max(p.X, p.Y) <= 32767 }
+
 // height turns a height into one of ours: 1/8 unit is 32 of its steps, and z grows upwards.
 func (f frame) height(z int64) int { return int(divide(f.z-z, 32)) }
 

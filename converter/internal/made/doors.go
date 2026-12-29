@@ -14,9 +14,9 @@ const (
 // DoorMoves is how many things of each kind move walls in Doors, and DoorsStuck how many of each cannot,
 // because nothing could keep the pieces of their rooms convex. DoorsEndless turn for ever.
 var (
-	DoorMoves = map[string]int{"sliding door": 4, "parting door": 4, "swinging door": 3, "stretching room": 2,
+	DoorMoves = map[string]int{"sliding door": 5, "parting door": 4, "swinging door": 3, "stretching room": 2,
 		"turning platform": 2, "train": 1}
-	DoorsStuck   = map[string]int{"sliding door": 2, "swinging door": 1, "turning platform": 1, "train": 1}
+	DoorsStuck   = map[string]int{"sliding door": 1, "swinging door": 1, "turning platform": 1, "train": 1}
 	DoorsEndless = 2
 )
 
@@ -240,7 +240,7 @@ func trainStuck(m *Maker) {
 	m.ride(m.slab(hall, 0, Rectangle(256, 2048, 1280, 2560)...), 768, 2304, 3328, 2304, 61)
 }
 
-// crossing has two doors that work one at a time, but not together: their ways cross.
+// crossing has two doors that work one at a time, but not together: their ways cross. So only the first moves.
 func crossing(m *Maker) {
 	hall := m.front(4096)
 	m.slide(m.slab(hall, 25, Rectangle(512, 1984, 1536, 2112)...), 1024, 2048, west, 0, 2048)

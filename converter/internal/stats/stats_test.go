@@ -164,7 +164,7 @@ func TestKinds(t *testing.T) {
 // TestNotes: every number of the converter's notes has a line of its own.
 func TestNotes(t *testing.T) {
 	n := &build.Notes{Empty: 101, Lost: 102, Outside: 103, OnFloor: 104, Hidden: 105, Endless: 106, Panes: 107,
-		Unseen: 108, Unswitched: 109, Blown: 110, Roofed: 111}
+		Unseen: 108, Unswitched: 109, Blown: 110, Roofed: 111, Fences: 120}
 	r := Report{Levels: []Level{{Name: "E1L1", Notes: n, Rooms: 112, Walls: 113, Found: 114, Pieces: 115, Sides: 116,
 		Objects: 117, Corners: 118, Changing: 119}}}
 	var out strings.Builder
@@ -181,6 +181,7 @@ func TestNotes(t *testing.T) {
 		"  that a switch should remove     109   109",
 		"Blown open: start shut            110   110",
 		"  with a ceiling for their sky    111   111",
+		"Walls within a room: left out     120   120",
 		"Rooms (up to 640)                 112   112",
 		"Walls                             113   113",
 		"Objects                           114   114",

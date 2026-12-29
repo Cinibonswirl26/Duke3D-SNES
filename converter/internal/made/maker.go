@@ -96,11 +96,25 @@ func Reversed(outline []Point) []Point {
 // Regular is a polygon of n equal sides around a place. Its first corner lies at an angle of from,
 // in turns, and r away from the middle.
 func Regular(x, y int32, r float64, n int, from float64) (out []Point) {
+	// The last bits of a sine depend on the processor: some round once where others round twice. Without
+	// them, a half is a half everywhere.
+	const most = 1 << 32
+	exact := func(v float64) float64 { return math.Round(v*most) / most }
 	for i := range n {
 		sin, cos := math.Sincos(2 * math.Pi * (from + float64(i)/float64(n)))
-		out = append(out, Point{x + int32(math.Round(r*cos)), y + int32(math.Round(r*sin))})
+		out = append(out, Point{x + int32(math.Round(r*exact(cos))), y + int32(math.Round(r*exact(sin)))})
 	}
 	return out
+}
+
+// repeat is how often a picture is repeated along a wall if one of 64 texels is 512 steps wide: once for each
+// 128 steps, to the nearest, but at least 1 and at most 255.
+func repeat(dx, dy int64) uint8 {
+	n := int64(1)
+	for next := int64(128 + 64); n < 255 && next*next <= dx*dx+dy*dy; next += 128 {
+		n++
+	}
+	return uint8(n)
 }
 
 // Begin says where the level starts: at a place in a room, 38 units above its floor.
@@ -123,7 +137,7 @@ func (m *Maker) Map() *mapv7.Map {
 			for k, w := range o {
 				w.Next = int16(first + (k+1)%len(o))
 				if n := o[(k+1)%len(o)]; w.RepeatX == 0 {
-					w.RepeatX = uint8(min(max(math.Round(math.Hypot(float64(n.X-w.X), float64(n.Y-w.Y))/128), 1), 255))
+					w.RepeatX = repeat(int64(n.X-w.X), int64(n.Y-w.Y))
 				}
 				out.Walls = append(out.Walls, w)
 				owner = append(owner, i)

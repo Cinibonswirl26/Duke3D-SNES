@@ -681,6 +681,14 @@ var crowded = []struct {
 			m.Effect(door, x+500, y+500, 0, effectHinge, 0)
 		}
 	}},
+	{"15 doors that cross the ways of 15 others", func(m *made.Maker) {
+		hall := m.Room(-16384, 0, made.Rectangle(0, 0, 15000, 4096)...)
+		for i := range int32(15) {
+			x := 1000 * i
+			slide(m, hall, turn/2, 512, made.Rectangle(x+100, 1000, x+400, 1100))
+			slide(m, hall, 3*turn/4, 512, made.Rectangle(x+500, 600, x+600, 900))
+		}
+	}},
 	{"300 textures", func(m *made.Maker) { textures(m, 300) }},
 	{"2,000 textures", func(m *made.Maker) { textures(m, 2000) }},
 	{"2,000 large objects over 400 rooms", func(m *made.Maker) {
@@ -692,6 +700,16 @@ var crowded = []struct {
 		for i := range int32(2000) {
 			p := m.Object(r, 3900, 3900, i, made.Crate)
 			p.RepeatX, p.RepeatY = 255, 255
+		}
+	}},
+	{"2,000 objects a bit outside of a room with 300 corners at one place", func(m *made.Maker) {
+		outline := []made.Point{{X: 0, Y: 0}}
+		for i := range int32(300) { // teeth, so that no two pieces between them and the tip can be joined
+			outline = append(outline, made.Point{X: 60000 - i%2*300, Y: 200*i - 30000})
+		}
+		r := m.Room(-16384, 0, outline...)
+		for range 2000 {
+			m.Object(r, -46, 0, 0, made.Crate).Angle = turn / 2
 		}
 	}},
 	{"a slope along a wall that is too long for any level", func(m *made.Maker) {

@@ -215,6 +215,8 @@ var rules = []struct {
 	{"piece 1: a moving corner is -2, not 0 to 1", func(l *Level) { l.Pieces[1].Sides[0].Corner = -2 }},
 	{"piece 1: a moving corner is 2, not 0 to 1", func(l *Level) { l.Pieces[1].Sides[0].Corner = 2 }},
 	{"piece 1: a moving corner is elsewhere", func(l *Level) { l.Corners[0].Y++ }},
+	{"piece 0: 4 is no kind of side", func(l *Level) { l.Pieces[0].Sides[3].Kind = 4 }},
+	{"piece 0: -1 is no kind of side", func(l *Level) { l.Pieces[0].Sides[3].Kind = -1 }},
 	{"piece 3: a side of kind 0 has 0 parts", func(l *Level) { l.Pieces[3].Sides[0].Look = nil }},
 	{"piece 3: a side of kind 0 has 2 parts", func(l *Level) { l.Pieces[3].Sides[0].Look = []Part{see(0), see(0)} }},
 	{"piece 0: a side of kind 1 has 1 parts", func(l *Level) { l.Pieces[0].Sides[3].Look = []Part{see(0)} }},

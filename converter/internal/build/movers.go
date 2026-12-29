@@ -3,7 +3,8 @@
 package build
 
 import (
-	"slipway/internal/cells"
+	"slices"
+
 	"slipway/internal/mapv7"
 )
 
@@ -53,15 +54,16 @@ type mover struct {
 	tag   string
 	walls []int // whose first corner moves
 	at    path
+	turns bool  // it goes round a pivot, not straight ahead
 	begin int64 // the way starts and ends a little late and early, in 1/fine of its length, where walls
 	end   int64 // would lie on each other otherwise
 }
 
 const fine = 256
 
-// moment returns where a corner that starts at x, y is at one of the moments that are looked at.
-func (v *mover) moment(k int, x, y int64) (int64, int64) {
-	return v.at(share{v.begin*(cells.Poses-1) + (fine-v.begin-v.end)*int64(k), fine * (cells.Poses - 1)}, x, y)
+// moment returns where a corner that starts at x, y is after k of n steps of the way.
+func (v *mover) moment(k, n int, x, y int64) (int64, int64) {
+	return v.at(share{v.begin*int64(n) + (fine-v.begin-v.end)*int64(k), fine * int64(n)}, x, y)
 }
 
 // path says where a corner that starts at x, y is after a part of the way.
@@ -121,12 +123,16 @@ func movers(m *mapv7.Map) (out []mover, endless int) {
 		for k := range all {
 			all[k] = int(s.FirstWall) + k
 		}
-		add := func(tag string, walls []int, at path) {
-			x, y := at(share{1, 1}, 0, 0)
-			if x == 0 && y == 0 { // it stays where it is
-				return
+		add := func(tag string, turns bool, walls []int, at path) bool {
+			moves := slices.ContainsFunc(walls, func(n int) bool {
+				w := &m.Walls[n]
+				x, y := at(share{1, 1}, int64(w.X), int64(w.Y))
+				return x != int64(w.X) || y != int64(w.Y)
+			})
+			if moves {
+				out = append(out, mover{room: i, with: i, tag: tag, walls: walls, at: at, turns: turns})
 			}
-			out = append(out, mover{room: i, with: i, tag: tag, walls: walls, at: at})
+			return moves
 		}
 		quarter := func(clockwise bool) int { // on a map with y downwards, angles grow clockwise
 			if clockwise {
@@ -139,17 +145,19 @@ func movers(m *mapv7.Map) (out []mover, endless int) {
 			out = append(out, halves(m, i)...)
 		case swingingDoor:
 			if p := effect(i, effectHinge); p != nil {
-				add("swinging door", all, rotation(int64(p.X), int64(p.Y), quarter(p.Angle&(turn-1) < turn/2)))
+				add("swinging door", true, all, rotation(int64(p.X), int64(p.Y), quarter(p.Angle&(turn-1) < turn/2)))
 			}
 		case slidingDoor:
 			if p := effect(i, effectSlide); p != nil {
 				// 512 is one of the largest squares of the grid, which are 1,024 wide
 				far := 2 * speed(i)
 				a := int(p.Angle)
-				add("sliding door", all, shift(-divide(far*cosine(a), one), -divide(far*sine(a), one)))
+				if !add("sliding door", false, all, shift(-divide(far*cosine(a), one), -divide(far*sine(a), one))) {
+					break
+				}
 				// doors with the same number open together. Two halves share the line where they meet;
 				// as in the game, it goes with the one that moves last.
-				if first, ok := doors[p.HiTag]; ok && first >= 0 && p.HiTag != 0 && len(out) > 0 {
+				if first, ok := doors[p.HiTag]; ok && p.HiTag != 0 {
 					out[len(out)-1].with = first
 				} else {
 					doors[p.HiTag] = i
@@ -158,12 +166,12 @@ func movers(m *mapv7.Map) (out []mover, endless int) {
 		case stretchingRoom:
 			if p := effect(i, effectStretch); p != nil {
 				a := int(p.Angle)
-				add("stretching room", nearest(m, all, p), shift(divide(speed(i)*cosine(a), one), divide(speed(i)*sine(a), one)))
+				add("stretching room", false, nearest(m, all, p), shift(divide(speed(i)*cosine(a), one), divide(speed(i)*sine(a), one)))
 			}
 		case straightTrain:
 			if p := effect(i, effectStraight); p != nil {
 				if to := farthest(m, p); to != nil {
-					add("train", all, shift(int64(to.X-p.X), int64(to.Y-p.Y)))
+					add("train", false, all, shift(int64(to.X-p.X), int64(to.Y-p.Y)))
 				}
 			}
 		default:
@@ -176,7 +184,7 @@ func movers(m *mapv7.Map) (out []mover, endless int) {
 				break
 			}
 			at := pivots[p.HiTag]
-			add("turning platform", all, rotation(int64(at.X), int64(at.Y), quarter(p.Pal != 0)))
+			add("turning platform", true, all, rotation(int64(at.X), int64(at.Y), quarter(p.Pal != 0)))
 		}
 	}
 	return out, endless

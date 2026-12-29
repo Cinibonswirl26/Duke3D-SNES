@@ -100,18 +100,17 @@ in `tests/emu/test_draw.py`, `tests/unit/test_portal.py` and `tests/unit/test_th
   sloping floors, drawn by the reference renderer, which the GSU matches byte for byte. Edges are
   never a row off, and textures at most half a texel or, in the distance, half a pixel. Objects and
   see-through walls were compared the same way; a picture that faces the viewer can be 1 row off.
-- **Where a texture repeats**, up to 2 rows can show the texture column beside the right one.
+- **Where a texture repeats**, up to 2 rows can show another texture column: the next one, or after the
+  last of each four columns the first of them.
 - **Walls nearer than 16 units (tall) or 9 (wide)** are more than the numbers can express. They are
-  drawn a little farther away and larger, with textures up to 5 texels off. Objects that face the
-  viewer are left out when they are that near.
-- **Objects were also compared in 3,600 views of the six real levels**, 300 per level and shape. At
-  most 1 in 2,900 of a level's object pixels is more than a pixel off. None of 0.79 million pixels of
-  flat pictures shows a texel of the picture beside it. This found four mistakes: which of several
-  posters is in front, posters lost behind their wall by rounding, posters over a sloping floor, and
-  edges that showed another picture.
-- **Ordering objects** takes 8 comparisons per view on average, 438 in the worst of those views.
-- **Very steep floors are not proven.** Slopes were compared up to 0.4 (tall) and 0.8 (wide). Beyond
-  that, a floor can be up to 6 shades too dark.
+  drawn a little farther away and larger, with textures up to 6 texels off across and 2 down in the
+  tests. Less than 1 unit from a wall whose texture cannot be enlarged it was up to 19. Objects that face
+  the viewer are left out when they are nearer than 16 units.
+- **Ordering objects** takes 5 comparisons per view on average, 438 in the worst of 3,600 views of the
+  real levels.
+- **Steep floors have wrong shades near the horizon.** Where the gradient can be moved far enough, every
+  pixel is within 1 row of the right one. Where it cannot, 2.8% of the pixels in the real levels are more
+  than 1 step of shade off, up to 7 steps, mostly too dark. In the worst level it is 1 pixel in 16.
 
 Separate agents tried to break the code, the tests and these claims, twice. The first time they found
 three picture errors: textures drifting by up to 13 texels close to a wall, a wrong last row on over
@@ -128,21 +127,50 @@ a level by hand, and one held the format against the six real levels. That led t
 `tools/level.py`, written from the document alone, finds 0 broken rules in the hand-made level and in
 all six converted ones. Of 6,000 random damages inside records it noticed every one that broke a rule.
 
+## M3, part B: the converter and the reference walk
+
+`make test` runs all tests of the project, in about 5 minutes on 4 cores. The levels made by rules (`converter/internal/made`) reach the
+largest values measured in the real ones, so nobody needs a game file for the tests.
+
+| | Result |
+|---|---|
+| Views of made levels and rooms in which every pixel was compared with its ray | 7,400 |
+| ... of the six real levels, 300 per level and shape | 3,600 |
+| Gaps, pixels painted twice or never, in all of these | 0 |
+| Wall and plane pixels more than 1 pixel off, real levels | 331 of 46 million, worst level 1 in 26,000 |
+| Object pixels more than 1 pixel off, real levels | 375 of 3.6 million, worst level 1 in 2,800 |
+| Wall texels more than half a texel off, or shades more than 0.1 step; without walls that are too near and the rows at texture repeats | 0 of 34 million |
+| Pictures drawn by the emulated GSU from the walk's lists that differ from the reference | 0 of 1,440 |
+| Crashes in 1,000,000 damaged inputs for each of the four readers, and 20,000 for the whole converter | 0 |
+| Real levels that fit the format and the ROM table | 6 of 6 |
+
+- **Flat pictures:** none of 0.79 million pixels shows a texel of the picture beside it. In a run with 1,000
+  views per level and shape, 28 of 2.5 million did, each at the edge of its picture and 1 texel out.
+- **Rooms whose floor and ceiling meet:** in a room made for this test, 1 in 31 pixels shows the ceiling where
+  the floor should be, in front of the line where they meet.
+- **At a limit** the walk stops and fills what is open. That happened in 13 of the 3,600 real views.
+- **Doors and other movers:** 32 work in the real levels. 40 would break a piece, so their floor or ceiling
+  moves instead: 20 of 23 swinging doors, all 12 turning platforms, all 4 trains, 2 of 10 stretching rooms and
+  2 of 15 sliding doors. The 8 halves of parting doors work.
+- **What tests cannot see:** separate agents changed the walk in 218 single places that alter a result, and the
+  tests noticed 195. Then the tests were tightened, and now they notice 12 more. In the converter 43 of 50
+  were noticed, and 2 more since. What still slips through is mostly rounding.
+
 ### Forecast for the real levels, with measured prices
 
-The converter now builds the six real levels, and the reference walks them the way the GSU will.
-1,800 random places per shape where a player can stand, doors as they are when the level starts:
+From `tools/forecast.py --views 600` on the owner's file: 1,800 random places per shape where a player can
+stand, doors as they are when the level starts.
 
 | | Tall: 20 fps | 15 fps | Wide: 20 fps | 15 fps |
 |---|---|---|---|---|
-| Earlier forecast, guessed 3D prices, same views | 97% | 99.9% | 97% | 99.8% |
-| Measured prices, 3D code always in the GSU's code cache | 91% | 97% | 90% | 97% |
-| ... and one code load for each piece entered | 86% | 95% | 85% | 94% |
-| ... and two code loads for each piece entered | 82% | 91% | 81% | 90% |
+| Earlier forecast, guessed 3D prices | 98% | 99.8% | 97% | 99.7% |
+| 3D code always in the GSU's code cache | 92% | 98% | 91% | 98% |
+| ... and one code load for each piece entered | 88% | 95% | 87% | 95% |
+| ... and two code loads for each piece entered | 84% | 93% | 83% | 92% |
 
-With two loads, the worst level reaches 20 fps in 75% of views (E1L3) and 15 fps in 86% (E1L5). A
-typical view takes 1.8 to 1.9 fields, the slowest 5% take 4.3 to 5.0 or more with one or two loads.
-With every door open at once, all shares are 2 to 3 points lower.
+With two loads, the worst level reaches 20 fps in 77% of views (E1L3) and 15 fps in 86% (E1L5). A typical
+view takes 1.7 to 1.8 fields, the slowest 5% take 3.9 to 4.7 or more with one or two loads. With every
+door open at once, the shares are 1 to 2 points lower.
 
 - **Measured:** drawing. All 7,200 lists, doors shut and open, ran on the emulated GSU, and every
   picture matched the reference.

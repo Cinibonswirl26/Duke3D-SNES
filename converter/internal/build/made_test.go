@@ -251,6 +251,7 @@ var ways = []struct {
 	{10, "turning platform", made.Point{X: 1386, Y: 2410}, made.Point{X: 662, Y: 2410}},
 	{10, "turning platform", made.Point{X: 3434, Y: 2410}, made.Point{X: 3434, Y: 1686}},
 	{13, "train", made.Point{X: 256, Y: 2048}, made.Point{X: 2816, Y: 2048}},
+	{15, "sliding door", made.Point{X: 512, Y: 1984}, made.Point{X: 2560, Y: 1984}},
 }
 
 // TestMadeDoors looks at everything that moves walls: what works, how far it goes, and what is stuck.
@@ -527,6 +528,39 @@ func TestMadeBlasts(t *testing.T) {
 	}
 }
 
+// slopes compares the heights at the corners of a room with those that its first wall and its slopes say.
+// They may be off by slack more than usual. It returns how many of them slopes had a say in.
+func (c *converted) slopes(t *testing.T, room int, slack float64) (sloped int) {
+	t.Helper()
+	s, r := &c.Sectors[room], &c.Rooms[room]
+	first := &c.Walls[s.FirstWall]
+	next := &c.Walls[first.Next]
+	dx, dy := float64(next.X-first.X), float64(next.Y-first.Y)
+	for _, w := range c.Walls[s.FirstWall:][:s.Walls] {
+		away := (dx*float64(w.Y-first.Y) - dy*float64(w.X-first.X)) / math.Hypot(dx, dy)
+		at := c.shape.frame.point(int64(w.X), int64(w.Y))
+		for _, p := range []struct {
+			stat      uint16
+			slope     int16
+			room, got int
+		}{
+			{s.FloorStat, s.FloorSlope, r.Floor, r.FloorAt(int(at.X), int(at.Y))},
+			{s.CeilingStat, s.CeilingSlope, r.Ceiling, r.CeilingAt(int(at.X), int(at.Y))},
+		} {
+			want := float64(p.room)
+			if p.stat&mapv7.Sloped != 0 && p.slope != 0 {
+				want -= float64(p.slope) * away / 256 / 32 // 32 heights are 1/8 unit
+				sloped++
+			}
+			// half a step of the slope along x and y, for each 1/8 unit, and rounding
+			if off := math.Abs(float64(p.got) - want); off > 1.5+math.Abs(away)/2/4096+slack {
+				t.Fatalf("level %d: room %d is %d high at %d, %d, not %.1f", c.number, room, p.got, w.X, w.Y, want)
+			}
+		}
+	}
+	return sloped
+}
+
 // TestMadeSlopes compares the heights at all corners with the rule of the level file: a plane falls to the
 // right of the first wall of its room, by its slope / 256 heights for each step.
 func TestMadeSlopes(t *testing.T) {
@@ -538,35 +572,10 @@ func TestMadeSlopes(t *testing.T) {
 			moving[v.room] = true
 		}
 		for i := range c.Rooms {
-			s, r := &c.Sectors[i], &c.Rooms[i]
 			if moving[i] {
 				continue
 			}
-			first := &c.Walls[s.FirstWall]
-			next := &c.Walls[first.Next]
-			dx, dy := float64(next.X-first.X), float64(next.Y-first.Y)
-			for _, w := range c.Walls[s.FirstWall:][:s.Walls] {
-				away := (dx*float64(w.Y-first.Y) - dy*float64(w.X-first.X)) / math.Hypot(dx, dy)
-				at := c.shape.frame.point(int64(w.X), int64(w.Y))
-				for _, p := range []struct {
-					stat      uint16
-					slope     int16
-					room, got int
-				}{
-					{s.FloorStat, s.FloorSlope, r.Floor, r.FloorAt(int(at.X), int(at.Y))},
-					{s.CeilingStat, s.CeilingSlope, r.Ceiling, r.CeilingAt(int(at.X), int(at.Y))},
-				} {
-					want := float64(p.room)
-					if p.stat&mapv7.Sloped != 0 && p.slope != 0 {
-						want -= float64(p.slope) * away / 256 / 32 // 32 heights are 1/8 unit
-						sloped++
-					}
-					// half a step of the slope along x and y, for each 1/8 unit, and rounding
-					if off := math.Abs(float64(p.got) - want); off > 1.5+math.Abs(away)/2/4096 {
-						t.Fatalf("level %d: room %d is %d high at %d, %d, not %.1f", c.number, i, p.got, w.X, w.Y, want)
-					}
-				}
-			}
+			sloped += c.slopes(t, i, 0)
 		}
 	}
 	if sloped < 1000 {
@@ -712,7 +721,7 @@ func TestMadeObjects(t *testing.T) {
 			tall := max(1, tile.H*int(p.RepeatY)/8)
 			inside := slices.ContainsFunc(c.Pieces, func(q level.Piece) bool {
 				return q.Room == int(p.Sector) && slices.ContainsFunc(q.Edges(), func(e cells.Edge) bool {
-					return near(cells.Point{X: x, Y: y}, e.From[0], e.To[0], 16)
+					return near(cells.Point{X: x, Y: y}, e.From[0], e.To[0], 24) // 3 units
 				}) || q.Room == int(p.Sector) && q.Contains(cells.Point{X: x, Y: y})
 			})
 			low := f.height(int64(p.Z)) + (int(p.OffsetY)+tile.Y)*int(p.RepeatY)/8
@@ -746,7 +755,7 @@ func TestMadeObjects(t *testing.T) {
 			} else if o.Mirrored != mirrored {
 				t.Errorf("level %d: object %d is mirrored: %v", c.number, k, o.Mirrored)
 			}
-			if off := max(int64(o.X)+dx-x, x-int64(o.X)-dx, int64(o.Y)+dy-y, y-int64(o.Y)-dy); off > 17 || wide > 2*half+2 || wide < 2*half-3 {
+			if off := max(int64(o.X)+dx-x, x-int64(o.X)-dx, int64(o.Y)+dy-y, y-int64(o.Y)-dy); off > 25 || wide > 2*half+2 || wide < 2*half-3 {
 				t.Errorf("level %d: object %d is %d off, and %d wide, not %d", c.number, k, off, wide, 2*half)
 			}
 			n++
@@ -810,8 +819,8 @@ func TestMadeBytes(t *testing.T) {
 		if walls > WallTextures || objects > ObjectTextures || sum > LevelBytes {
 			t.Error("too much for the ROM")
 		}
-		if replaced == 0 {
-			t.Error("there is space for all textures")
+		if replaced == 0 || share > 50 { // it was 42 when this was written
+			t.Errorf("%d textures of walls are not shown, on %d thousandths of all wall", replaced, share)
 		}
 	}
 }

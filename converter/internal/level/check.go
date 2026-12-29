@@ -143,7 +143,8 @@ func (c *checker) piece(i int) {
 			c.in(0, len(l.Corners)-1, what+"a moving corner", s.Corner)
 			c.need(c.err != nil || l.Corners[s.Corner] == s.At, "%sa moving corner is elsewhere", what)
 		}
-		parts := map[Kind]int{Wall: 1, Cut: 0, Opening: 2, Grate: 3}[s.Kind]
+		parts, known := map[Kind]int{Wall: 1, Cut: 0, Opening: 2, Grate: 3}[s.Kind]
+		c.need(known, "%s%d is no kind of side", what, s.Kind)
 		c.need(len(s.Look) == parts, "%sa side of kind %d has %d parts", what, s.Kind, len(s.Look))
 		c.need((s.Next == None) == (s.Kind == Wall), "%sa side of kind %d leads to %d", what, s.Kind, s.Next)
 		c.need(s.Kind != Cut || !s.Blocks && !s.BlocksShots, "%sa cut blocks", what)

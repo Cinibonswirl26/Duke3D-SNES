@@ -12,6 +12,9 @@ import (
 // Two planes that differ by at most this much at both ends of a side are drawn as one: 1/4 unit.
 const nearly = 512 // 1/2,048 unit
 
+// The smallest scale that a texture can have, in 1/16,384.
+const minTexels = 2048
+
 // enter draws what is seen of a piece through an opening.
 func (w *Walker) enter(o opening) {
 	p := &w.Level.Pieces[o.piece]
@@ -42,7 +45,7 @@ func (w *Walker) enter(o opening) {
 	if len(sides) == 0 {
 		w.Gaps++
 		if !w.fits(fillBytes) {
-			w.end(o.piece)
+			w.end(o.piece, ListLimit)
 			return
 		}
 		w.label(o.piece, level.None, Floor)
@@ -102,9 +105,13 @@ func (w *Walker) span(l *line, x0, x1, near int) part {
 		return t
 	}
 	t.step = l.k.times(norm(l.dn)).at(16 - t.near)
-	// The last column must not leave the range by rounding.
+	// The last column must not leave the range by rounding, so the step is rounded towards 0.
 	if end := t.s0 + t.step*int64(x1-1-x0); end != within(end) {
-		t.step = w.steps(within(end)-t.s0, x1-x0)
+		if way := within(end) - t.s0; way < 0 {
+			t.step = -w.steps(-way, x1-x0)
+		} else {
+			t.step = w.steps(way, x1-x0)
+		}
 	}
 	return t
 }
@@ -113,7 +120,7 @@ func (w *Walker) span(l *line, x0, x1, near int) part {
 func closest(look ...level.Part) int {
 	n := 3
 	for _, p := range look {
-		for p.Scale != 0 && p.Scale>>n < 2048 {
+		for p.Scale != 0 && p.Scale>>n < minTexels {
 			n--
 		}
 	}
@@ -250,21 +257,22 @@ func (w *Walker) emit(piece, side int, t *part, room *level.Room, planes *[2]pla
 	above, below := next == nil, false
 	if next != nil {
 		other, top, bottom = next.Room, &next.edges[0], &next.edges[1]
+		openAbove, openBelow := room.Flags&other.Flags&level.SkyCeiling != 0, room.Flags&other.Flags&level.SkyFloor != 0
 		above = top.rowAt(t.line, t.x0) < ceiling.rowAt(t.line, t.x0) || top.rowAt(t.line, t.x1-1) < ceiling.rowAt(t.line, t.x1-1)
 		middle := (t.x0 + t.x1 - 1) / 2
-		if top.rowAt(t.line, middle) < floor.rowAt(t.line, middle) {
+		if !openBelow && top.rowAt(t.line, middle) < floor.rowAt(t.line, middle) {
 			top = floor // the room beyond lies below this one
 		}
 		if below = bottom.rowAt(t.line, middle) > floor.rowAt(t.line, middle); !below {
 			bottom = floor
 		}
-		if s.Kind != level.Grate { // where the same plane goes on, the next piece fills it
-			if next.goesOn[0] && slices.Equal(ceilingWords, w.words(&next.planes[0], true, other.Light, t.x0)) {
-				ceilingWords = nil
-			}
-			if next.goesOn[1] && slices.Equal(floorWords, w.words(&next.planes[1], false, other.Light, t.x0)) {
-				floorWords = nil
-			}
+		// Where the same plane goes on, the next piece fills it. Between two skies it always does.
+		grate := s.Kind == level.Grate
+		if openAbove || !grate && next.goesOn[0] && slices.Equal(ceilingWords, w.words(&next.planes[0], true, other.Light, t.x0)) {
+			ceilingWords = nil
+		}
+		if openBelow || !grate && next.goesOn[1] && slices.Equal(floorWords, w.words(&next.planes[1], false, other.Light, t.x0)) {
+			floorWords = nil
 		}
 	}
 
@@ -338,7 +346,7 @@ func (w *Walker) emit(piece, side int, t *part, room *level.Room, planes *[2]pla
 	if len(out) > 0 {
 		head := w.head(t, m, flat)
 		if !w.fits(Bytes(out) - 2 + Bytes([]Command{head}) - 2) {
-			w.end(piece)
+			w.end(piece, ListLimit)
 			return
 		}
 		w.add(head)
@@ -359,7 +367,7 @@ func (w *Walker) emit(piece, side int, t *part, room *level.Room, planes *[2]pla
 		}
 	}
 	if s.Kind == level.Grate && w.Picture.Open(t.x0, t.x1) {
-		w.grate(t, piece, side, room, other)
+		w.grate(t, piece, side, room, other, planes)
 	}
 }
 
@@ -482,7 +490,7 @@ func (w *Walker) texture(t *part, m *mapping, look *level.Part, peg int64, light
 	if t.legal {
 		k >>= t.near
 	} else {
-		k = min(max(norm(k).times(w.View.inverse(m.larger)).at(0), 2048), 32767)
+		k = min(max(norm(k).times(w.View.inverse(m.larger)).at(0), minTexels), 32767)
 	}
 	return []int64{int64(light)<<w.View.LightShift | (m.origin+int64(look.Texture.Shift))&63,
 		v&255<<8 | int64(w.cam.Horizon), k, min(32767, 1<<26/k), w.word(look)}

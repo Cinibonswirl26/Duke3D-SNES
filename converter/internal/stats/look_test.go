@@ -3,6 +3,7 @@
 package stats
 
 import (
+	"bufio"
 	"fmt"
 	"reflect"
 	"runtime"
@@ -88,9 +89,10 @@ func TestLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 			l := e.Levels[0]
-			w := newWatcher(view, l, views.Images(e))
-			got := w.cost(spec.Camera{X: int64(l.Start.X) << 8, Y: int64(l.Start.Y) << 8, Z: int64(l.Start.Z) << 8,
+			w, picture := newWalker(view, l, views.Images(e))
+			w.Walk(picture, spec.Camera{X: int64(l.Start.X) << 8, Y: int64(l.Start.Y) << 8, Z: int64(l.Start.Z) << 8,
 				Horizon: view.H/2 + 1, Piece: l.Start.Piece})
+			got := cost(w)
 			if got.Over != c.over {
 				t.Errorf("%s, %s: %+v", c.name, shape, got)
 			}
@@ -189,7 +191,9 @@ func TestCores(t *testing.T) {
 	text := func(cores int) string {
 		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(cores))
 		var out strings.Builder
-		PrintViews(&out, e, 100)
+		buffer := bufio.NewWriter(&out)
+		PrintViews(buffer, e, 100)
+		buffer.Flush()
 		return out.String()
 	}
 	one := text(1)
@@ -257,9 +261,21 @@ func TestPrintViews(t *testing.T) {
 	pillar := func(_ *made.Maker, r *made.Room) {
 		r.Hole(made.Reversed(made.Rectangle(256, 8000, 512, 8256))...)
 	}
-	e := convert(t, made.Small(), hall(300, 16, plain, pillar))
+	// The second level goes over the limit of pieces, the third over that of things, or both.
+	e := convert(t, made.Small(), hall(300, 16, plain, pillar), hall(300, 16, plain, crates(60, 32, 900, 256)))
 	var out strings.Builder
-	PrintViews(&out, e, count)
+	buffer := bufio.NewWriter(&out)
+	PrintViews(buffer, e, count)
+	buffer.Flush()
+	for _, line := range []string{
+		"                 pieces      list  things columns   % of views over a limit",
+		"                95% max  95%  max 95% max 95% max pieces list things col.  any",
+		fmt.Sprintf("limit%18d%10d%8d%8d", spec.MaxEntered, spec.ListBytes, spec.MaxLater, spec.LaterWidth),
+	} {
+		if !strings.Contains(out.String(), "\n"+line+"\n") {
+			t.Errorf("%q is missing in\n%s", line, out.String())
+		}
+	}
 	var lines, places []string
 	for _, line := range strings.Split(out.String(), "\n") {
 		if strings.HasPrefix(line, "E1L") {
@@ -267,7 +283,11 @@ func TestPrintViews(t *testing.T) {
 		}
 	}
 	var want []string
+	mixed := 0 // groups in which the last column is none of the others
 	Look(e, count, func(g *Group) {
+		if g.Over[Pieces] > 0 && g.Over[Things] > 0 && g.Any > g.Over[Pieces] && g.Any > g.Over[Things] {
+			mixed++
+		}
 		name := fmt.Sprintf("E1L%d %s %s", g.Level+1, g.Shape, map[bool]string{false: "start", true: "open"}[g.Open])
 		line := []any{name}
 		for k := range limits {
@@ -278,9 +298,12 @@ func TestPrintViews(t *testing.T) {
 		}
 		want = append(want, strings.TrimSuffix(fmt.Sprintln(line...), "\n"))
 		for _, p := range g.Places {
-			places = append(places, fmt.Sprintf("%s %d %d %d %d %d %d 0 pieces", name, p.Room, p.Piece, p.X, p.Y, p.Z, p.Angle))
+			places = append(places, fmt.Sprintf("%s %d %d %d %d %d %d %d %s", name, p.Room, p.Piece, p.X, p.Y, p.Z, p.Angle, p.LeftOut, p.reached()))
 		}
 	})
+	if mixed == 0 {
+		t.Error("no level goes over two limits")
+	}
 	if want = append(want, places...); len(places) == 0 || !slices.Equal(lines, want) {
 		t.Errorf("the lines\n%s\nare not\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}

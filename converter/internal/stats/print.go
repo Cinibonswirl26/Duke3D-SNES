@@ -3,6 +3,7 @@
 package stats
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"slices"
@@ -84,6 +85,7 @@ func (r *Report) Print(out io.Writer) {
 	row("  that a switch should remove", func(l *Level) int { return l.Notes.Unswitched })
 	row("Sides with part of a picture", func(l *Level) int { return l.Notes.Cropped() })
 	row("Wall parts without a picture", func(l *Level) int { return l.Notes.NoPicture() })
+	row("Walls within a room: left out", func(l *Level) int { return l.Notes.Fences })
 
 	r.head(out, "Objects left out")
 	row("Only the game sees them", func(l *Level) int { return l.Notes.Hidden })
@@ -189,8 +191,9 @@ var (
 	shareWide = [limits + 1]int{7, 5, 7, 5, 5}
 )
 
-// PrintViews looks into the levels and writes what that takes.
-func PrintViews(out io.Writer, e *build.Episode, count int) {
+// PrintViews looks into the levels and writes what that takes. It empties the buffer after each line about
+// a level, because the next one can take long.
+func PrintViews(out *bufio.Writer, e *build.Episode, count int) {
 	fmt.Fprintf(out, `
 Views from %d places in each level, picked at random wherever someone can
 stand, also where no player gets. First with the doors as they are at the start,
@@ -219,6 +222,7 @@ see-through walls, which are drawn last; columns: those of all things together.
 			fmt.Fprintf(out, "%*s", shareWide[k], share(n, g.Count))
 		}
 		fmt.Fprintln(out)
+		out.Flush()
 		if g.Any > 0 {
 			over = append(over, g)
 		}

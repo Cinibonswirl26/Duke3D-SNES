@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,7 +26,7 @@ DUKE3D.GRP. What it makes from it contains data of the game: do not share it.
                             they get, what is changed or left out, and which
                             views go over a limit of the engine
       -views N              look into each level from N places (1000 if you do
-                            not say; 0 leaves this out)
+                            not say, at most 1000000; 0 leaves this out)
   slipway help              print this text
 `
 
@@ -34,30 +35,34 @@ const ownFile = "slipway needs the game file of your own copy of the game, usual
 // A larger file cannot be a GRP: the one of version 1.4 has 44 MB.
 const largest = 1 << 30
 
+const mostViews = 1_000_000
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 // run does what the arguments say and returns the exit code.
-func run(args []string, out, errs io.Writer) (code int) {
+func run(args []string, stdout, errs io.Writer) (code int) {
+	out := bufio.NewWriter(stdout)
 	defer func() {
 		if v := recover(); v != nil {
+			out.Flush()
 			fmt.Fprintf(errs, "slipway: something is wrong with this program. Please report the next line, but\n"+
 				"never send your game file:\n  %s\n", stats.Caught(v))
 			code = 1
 		}
 	}()
-	if len(args) == 0 || slices.Contains([]string{"help", "-h", "-help", "--help"}, args[0]) {
-		fmt.Fprint(out, usage)
-		return 0
-	}
-	command, err := commands[args[0]], error(nil)
-	if command != nil {
-		err = command(args[1:], out)
-	} else {
-		err = fmt.Errorf("there is no command %q. \"slipway help\" tells which there are", args[0])
+	err := flag.ErrHelp
+	if len(args) > 0 && !slices.Contains([]string{"help", "-h", "-help", "--help"}, args[0]) {
+		if command := commands[args[0]]; command != nil {
+			err = command(args[1:], out)
+		} else {
+			err = fmt.Errorf("there is no command %q. \"slipway help\" tells which there are", args[0])
+		}
 	}
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Fprint(out, usage)
-		return 0
+		_, err = fmt.Fprint(out, usage)
+	}
+	if full := out.Flush(); full != nil {
+		err = fmt.Errorf("the text cannot be written: %w", full)
 	}
 	if err != nil {
 		fmt.Fprintf(errs, "slipway: %v\n", err)
@@ -66,9 +71,9 @@ func run(args []string, out, errs io.Writer) (code int) {
 	return 0
 }
 
-var commands = map[string]func(args []string, out io.Writer) error{"stats": runStats}
+var commands = map[string]func(args []string, out *bufio.Writer) error{"stats": runStats}
 
-func runStats(args []string, out io.Writer) error {
+func runStats(args []string, out *bufio.Writer) error {
 	flags := flag.NewFlagSet("stats", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	count := flags.Int("views", 1000, "")
@@ -89,6 +94,9 @@ func runStats(args []string, out io.Writer) error {
 	if *count < 0 {
 		return fmt.Errorf("-views must not be below 0")
 	}
+	if *count > mostViews {
+		return fmt.Errorf("-views must not be above %d", mostViews)
+	}
 	data, err := read(files[0])
 	if err == nil {
 		err = printStats(data, *count, out)
@@ -100,7 +108,7 @@ func runStats(args []string, out io.Writer) error {
 }
 
 // printStats prints what is known as early as possible: the views take the longest.
-func printStats(data []byte, count int, out io.Writer) error {
+func printStats(data []byte, count int, out *bufio.Writer) error {
 	archive, err := grp.Read(data)
 	if err != nil {
 		return err
@@ -115,6 +123,9 @@ func printStats(data []byte, count int, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Your file can be read. It has %d bytes and holds %d files.\n", len(data), len(archive.Files))
 	report.Print(out)
+	if err := out.Flush(); err != nil {
+		return err
+	}
 	if count > 0 {
 		stats.PrintViews(out, episode, count)
 	}

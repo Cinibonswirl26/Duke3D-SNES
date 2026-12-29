@@ -3,8 +3,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
-	"io"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -295,15 +297,22 @@ func TestErrors(t *testing.T) {
 		}
 	}
 	file := save(t, good)
+	large := save(t, good)
+	if err := os.Truncate(large, largest+1); err != nil { // it takes no room on the disk
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		want string
 		args []string
 	}{
 		{"there is no file nowhere.grp", []string{"stats", "nowhere.grp"}},
 		{"is not a file", []string{"stats", t.TempDir()}},
+		{"is too large to be a GRP file", []string{"stats", large}},
 		{"stats needs one file", []string{"stats"}},
 		{"stats needs one file", []string{"stats", file, file}},
 		{"-views must not be below 0", []string{"stats", "-views", "-1", file}},
+		{"-views must not be above 1000000", []string{"stats", "-views", "1000001", file}},
+		{"-views must not be above 1000000", []string{"stats", "-views", "9223372036854775807", file}},
 		{"for flag -views", []string{"stats", "-views", "many", file}},
 		{"not defined: -fast", []string{"stats", "-fast", file}},
 		{`there is no command "build"`, []string{"build", file}},
@@ -333,10 +342,63 @@ func check(t *testing.T, name string, code int, errs string, want ...string) {
 
 // TestPanic: a mistake in the program ends it with a short text.
 func TestPanic(t *testing.T) {
-	commands["fail"] = func([]string, io.Writer) error { panic("a mistake") }
+	commands["fail"] = func(_ []string, out *bufio.Writer) error {
+		fmt.Fprint(out, "what is known")
+		panic("a mistake")
+	}
 	defer delete(commands, "fail")
-	code, _, errs := call("fail")
+	code, out, errs := call("fail")
 	check(t, "a mistake", code, errs, "Please report", "a mistake, slipway/main_test.go:")
+	if out != "what is known" {
+		t.Errorf("%q is printed", out)
+	}
+}
+
+// small takes so many bytes and no more.
+type small int
+
+func (s *small) Write(b []byte) (int, error) {
+	n := min(len(b), int(*s))
+	*s -= small(n)
+	if n < len(b) {
+		return n, errors.New("it is full")
+	}
+	return n, nil
+}
+
+// TestFull: if the numbers cannot be written, the program must say so.
+func TestFull(t *testing.T) {
+	file := save(t, made.GRP(levels()...))
+	args := []string{"stats", "-views", "5", file}
+	_, all, _ := call(args...)
+	for _, room := range []int{0, 100, len(all) / 2, len(all) - 1, len(all)} {
+		var errs strings.Builder
+		left := small(room)
+		code := run(args, &left, &errs)
+		if room == len(all) {
+			if code != 0 || errs.String() != "" {
+				t.Errorf("exit code %d, %s", code, errs.String())
+			}
+			continue
+		}
+		check(t, fmt.Sprintf("room for %d of %d bytes", room, len(all)), code, errs.String(), "the text cannot be written: it is full")
+	}
+	var errs strings.Builder
+	none := small(0)
+	code := run([]string{"help"}, &none, &errs)
+	check(t, "help", code, errs.String(), "the text cannot be written")
+}
+
+// TestFullDevice does the same with a file that is always full, where there is one.
+func TestFullDevice(t *testing.T) {
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip("there is no /dev/full")
+	}
+	defer full.Close()
+	var errs strings.Builder
+	code := run([]string{"stats", "-views", "0", save(t, made.GRP(levels()...))}, full, &errs)
+	check(t, "/dev/full", code, errs.String(), "the text cannot be written")
 }
 
 func TestUsage(t *testing.T) {

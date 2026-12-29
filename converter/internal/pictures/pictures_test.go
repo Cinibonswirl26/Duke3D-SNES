@@ -412,6 +412,15 @@ func TestFrames(t *testing.T) {
 	}
 }
 
+// An animation ends where a picture is missing.
+func TestFramesUpToGap(t *testing.T) {
+	tiles := animated(art.Forward, 3)
+	delete(tiles, 110)
+	if frames, _ := NewStore(tiles, testPalette(), nil).Frames(108); !slices.Equal(frames, []int{108, 109}) {
+		t.Errorf("the pictures are %v", frames)
+	}
+}
+
 // The pictures of an animation follow each other, also from one bank to the next.
 func TestAnimated(t *testing.T) {
 	s := NewStore(animated(art.Backward, 3), testPalette(), nil)

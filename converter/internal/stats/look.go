@@ -16,11 +16,11 @@ import (
 
 // The limits of a view, in the order in which they are printed.
 const (
-	Pieces = iota
-	List
-	Things
-	Columns
-	limits
+	Pieces  = spec.PieceLimit
+	List    = spec.ListLimit
+	Things  = spec.ThingLimit
+	Columns = spec.ColumnLimit
+	limits  = spec.Limits
 )
 
 // Limits are the largest values that a view can have.
@@ -108,9 +108,10 @@ func (g *Group) look(l *level.Level, images []spec.Image, count int) {
 					bugs <- Caught(v)
 				}
 			}()
-			w := newWatcher(view, l, images)
+			w, picture := newWalker(view, l, images)
 			for i := int(next.Add(1)) - 1; i < count; i = int(next.Add(1)) - 1 {
-				costs[i] = w.cost(cams[i])
+				w.Walk(picture, cams[i])
+				costs[i] = cost(w)
 			}
 		}()
 	}
@@ -150,72 +151,16 @@ func (g *Group) add(l *level.Level, cams []spec.Camera, costs []Cost) {
 	}
 }
 
-// watcher walks views and finds out which limits they reach.
-type watcher struct {
-	*spec.Walker
-	picture *spec.Picture
-	now     Cost
-	left    int // things left out that are accounted for
-}
-
-func newWatcher(view *spec.View, l *level.Level, images []spec.Image) *watcher {
+func newWalker(view *spec.View, l *level.Level, images []spec.Image) (*spec.Walker, *spec.Picture) {
 	black := make([]byte, 0x8000) // colours do not matter here
-	w := &watcher{Walker: &spec.Walker{View: view, Level: l, Images: images},
-		picture: spec.NewPicture(view, func(int) []byte { return black })}
-	w.LabelFor = w.event
-	return w
+	return &spec.Walker{View: view, Level: l, Images: images}, spec.NewPicture(view, func(int) []byte { return black })
 }
 
-func (w *watcher) cost(cam spec.Camera) Cost {
-	w.now, w.left = Cost{}, 0
-	w.Walk(w.picture, cam)
-	w.things()
-	w.now.Used = [limits]int{Pieces: w.Entered, List: w.Size, Things: w.Later, Columns: w.Columns}
-	w.now.LeftOut = w.LeftOut
-	return w.now
-}
-
-// What a part of a wall and a thing need at most, with what is kept free for the end of the list.
-var (
-	partBytes  = most(spec.Wall, spec.TopLines, spec.BottomLines, spec.CeilingSlope, spec.FloorSlope, spec.Flipped, spec.Flipped)
-	thingBytes = most(spec.Later, spec.Window, spec.Wall, spec.TopLines, spec.MaskedFlipped, spec.Next)
-	endBytes   = most(spec.Bare, spec.Close, spec.Floor)
-)
-
-func most(ops ...spec.Op) (n int) {
-	for _, op := range ops {
-		n += 2 + 2*spec.Words[op]
+// cost is what the view took that was walked last.
+func cost(w *spec.Walker) Cost {
+	return Cost{
+		Used:    [limits]int{Pieces: w.Entered, List: w.Size, Things: w.Later, Columns: w.Columns},
+		Over:    w.Reached,
+		LeftOut: w.LeftOut,
 	}
-	return n
 }
-
-// event is called just before the walk adds something to the list. The walk does not say which limit it
-// has met, but how much is used at these moments tells it. Where two limits are used up at once, both
-// count: a larger one alone would not help.
-func (w *watcher) event(_, _ int, part spec.Op) int32 {
-	w.things()
-	if part == spec.Close { // only a view that ends early has this
-		entered := w.Entered == spec.MaxEntered
-		w.now.Over[Pieces] = entered
-		w.now.Over[List] = !entered || !w.fits(partBytes)
-	}
-	return 0
-}
-
-// things looks at what was left out since the last event, in the order in which the walk asks: how many
-// there are, then their columns and the length of the list.
-func (w *watcher) things() {
-	if w.LeftOut == w.left {
-		return
-	}
-	w.left = w.LeftOut
-	if w.Later == spec.MaxLater {
-		w.now.Over[Things] = true
-		return
-	}
-	columns := w.Columns+w.View.W > spec.LaterWidth
-	w.now.Over[Columns] = w.now.Over[Columns] || columns
-	w.now.Over[List] = w.now.Over[List] || !columns || !w.fits(thingBytes)
-}
-
-func (w *watcher) fits(bytes int) bool { return w.Size+bytes+endBytes <= spec.ListBytes }

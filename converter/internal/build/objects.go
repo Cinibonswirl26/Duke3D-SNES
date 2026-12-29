@@ -3,6 +3,7 @@
 package build
 
 import (
+	"cmp"
 	"math/bits"
 	"slices"
 
@@ -32,15 +33,8 @@ func (b *builder) objects() {
 			b.note.OnFloor++
 			continue
 		}
-		at := b.frame.point(int64(p.X), int64(p.Y))
-		sin, cos := sine(int(p.Angle)), cosine(int(p.Angle))
-		home := none
-		// a picture on a wall can be a little behind it, so look in front of it, too
-		for k, from := int64(0), at; k <= 16 && home == none && p.Sector >= 0; k++ {
-			at = cells.Point{X: from.X + divide(k*cos, one), Y: from.Y - divide(k*sin, one)}
-			home = b.find(int(p.Sector), at)
-		}
-		if home == none {
+		at, ok := b.place(p)
+		if !ok {
 			b.note.Outside++
 			continue
 		}
@@ -64,21 +58,22 @@ func (b *builder) objects() {
 			o.Picture = b.store.Number(int(p.Pic), swap, shrink(tile.W, pictures.ObjectSide), shrink(tile.H, pictures.ObjectSide))
 			touches = func(side *cells.Edge) bool { return near(at, side.From[0], side.To[0], int64(half)) }
 		} else {
+			sin, cos := sine(int(p.Angle)), cosine(int(p.Angle))
 			o.X -= int(divide(int64(half)*sin, one))
 			o.Y -= int(divide(int64(half)*cos, one))
 			o.DX, o.DY = int(divide(2*int64(half)*sin, one)), int(divide(2*int64(half)*cos, one))
-			o.OneSided = p.Stat&mapv7.SpriteOneSided != 0
-			o.Flat = b.flat(p, tile.W, tile.H, swap, half, tall)
 			left := cells.Point{X: int64(o.X), Y: int64(o.Y)}
 			right := cells.Point{X: int64(o.X + o.DX), Y: int64(o.Y + o.DY)}
-			touches = func(side *cells.Edge) bool { return cross(left, right, side.From[0], side.To[0]) }
-			if o.X < -32768 || o.X > 32767 || o.Y < -32768 || o.Y > 32767 {
+			if !fits(left) || !fits(right) {
 				b.note.Outside++
 				continue
 			}
+			o.OneSided = p.Stat&mapv7.SpriteOneSided != 0
+			o.Flat = b.flat(p, tile.W, tile.H, swap, half, tall)
+			touches = func(side *cells.Edge) bool { return cross(left, right, side.From[0], side.To[0]) }
 		}
 		// from its own piece on through every side that it touches
-		in := []int{home}
+		in := []int{b.find(int(p.Sector), at)}
 		for i := 0; i < len(in); i++ {
 			piece := &b.out.Pieces[in[i]]
 			for k, e := range piece.Edges() {
@@ -93,6 +88,54 @@ func (b *builder) objects() {
 		}
 		b.out.Objects = append(b.out.Objects, o)
 	}
+}
+
+// aside is how far the middle of an object may lie outside of its room, in 1/8 unit. docs/formats.md says so.
+const aside = 24
+
+// steps are the ways to all places that are at most that far away, the shortest ones first.
+var steps = func() (out []cells.Point) {
+	for x := int64(-aside); x <= aside; x++ {
+		for y := int64(-aside); y <= aside; y++ {
+			if x*x+y*y <= aside*aside {
+				out = append(out, cells.Point{X: x, Y: y})
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(p, q cells.Point) int { return cmp.Compare(p.X*p.X+p.Y*p.Y, q.X*q.X+q.Y*q.Y) })
+	return out
+}()
+
+// place returns the place in its room that is nearest to the middle of an object, if there is one that is near
+// enough. Pictures on a wall are often a little behind it.
+func (b *builder) place(p *mapv7.Sprite) (at cells.Point, ok bool) {
+	at = b.frame.point(int64(p.X), int64(p.Y))
+	if p.Sector < 0 || b.find(int(p.Sector), at) != none {
+		return at, p.Sector >= 0
+	}
+	best := len(steps)
+	for _, n := range b.pieces[p.Sector] {
+		piece := &b.out.Pieces[n]
+		if slices.ContainsFunc(piece.Edges(), func(e cells.Edge) bool { return near(at, e.From[0], e.To[0], aside) }) {
+			if k := slices.IndexFunc(steps[:best], func(s cells.Point) bool {
+				return piece.Contains(cells.Point{X: at.X + s.X, Y: at.Y + s.Y})
+			}); k >= 0 {
+				best = k
+			}
+		}
+	}
+	if best == len(steps) {
+		return at, false
+	}
+	s := steps[best]
+	// straight ahead if that is no farther, so that a picture does not go aside on its wall
+	sin, cos := sine(int(p.Angle)), cosine(int(p.Angle))
+	for k := int64(1); k*k <= s.X*s.X+s.Y*s.Y; k++ {
+		if ahead := (cells.Point{X: at.X + divide(k*cos, one), Y: at.Y - divide(k*sin, one)}); b.find(int(p.Sector), ahead) != none {
+			return ahead, true
+		}
+	}
+	return cells.Point{X: at.X + s.X, Y: at.Y + s.Y}, true
 }
 
 // flat makes the picture of an object that is flat on a wall. It leaves out 1/4 texel at each edge:

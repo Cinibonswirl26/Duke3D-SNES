@@ -109,7 +109,7 @@ func (p *Places) Next(v *spec.View) spec.Camera {
 		piece := &p.l.Pieces[i]
 		// a point in one of the triangles between the first corner and each side
 		first, n := piece.Sides[0].At, len(piece.Sides)
-		pick := p.rnd.Float64() * area(piece)
+		pick := float64(p.rnd.Float64() * area(piece)) // rounded here on every computer, see at
 		for k := 1; k+1 < n; k++ {
 			a, b := piece.Sides[k].At, piece.Sides[k+1].At
 			size := float64(cells.Turn(first, a, b))
@@ -120,7 +120,11 @@ func (p *Places) Next(v *spec.View) spec.Camera {
 			if s+t > 1 {
 				s, t = 1-s, 1-t
 			}
-			at := func(f, a, b int64) int64 { return f<<8 + int64((float64(a-f)*s+float64(b-f)*t)*256) }
+			// Some processors multiply and add in one step and round once. Go must not do that where it has to
+			// turn a product into a float64, so all computers find the same places.
+			at := func(f, a, b int64) int64 {
+				return f<<8 + int64((float64(float64(a-f)*s)+float64(float64(b-f)*t))*256)
+			}
 			cam := spec.Camera{X: at(first.X, a.X, b.X), Y: at(first.Y, a.Y, b.Y), Piece: i,
 				Angle: uint16(p.rnd.Intn(65536)), Horizon: v.H/2 + 1}
 			r := &p.l.Rooms[piece.Room]

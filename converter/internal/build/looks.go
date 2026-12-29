@@ -60,15 +60,18 @@ func (b *builder) look(side *level.Side, seg *segment, paints []*paint) {
 	// The picture of a wall is 8 x repeat texels long. All parts share the texels across, so they
 	// must be made smaller by the same factor: the one of the part that shrinks most.
 	texels := 8 * int64(w.RepeatX)
-	num, den := int64(1), int64(1) // that factor
+	num, den := int64(0), int64(1) // that factor; it is above 1 if all of them grow
 	for _, p := range paints {
 		if p == nil {
 			continue
 		}
 		t := b.store.Tile(p.picture)
-		if n, d := int64(pictures.Reduce(t.W)), int64(t.W); n*den < num*d {
+		if n, d := int64(pictures.Reduce(t.W)), int64(t.W); num == 0 || n*den < num*d {
 			num, den = n, d
 		}
+	}
+	if num == 0 { // nothing of this side is seen
+		num = 1
 	}
 	// 1/8 units; for a side that moves, at its shortest
 	length := int64(1 << 40)
@@ -79,7 +82,7 @@ func (b *builder) look(side *level.Side, seg *segment, paints []*paint) {
 	// the texels along this segment, in 1/16
 	at := func(s share) int64 { return divide(texels*16*num*s.part, den*s.all) }
 	along := at(seg.end) - at(seg.begin)
-	most := length * densest * 16 / 8
+	most := min(length*densest*16/8, 32767) // no more fit in the format
 	for along > most {
 		if length <= 8*8 || 4*along <= 5*most {
 			// too short, or too little, to be worth a texture of its own: it shows a part of the picture

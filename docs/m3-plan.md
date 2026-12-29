@@ -24,7 +24,7 @@ get (it stops at blocking walls and follows lifts and teleporters).
 
 The shares are the views drawn in time, for the wide shape, which is the slower one. **They were
 made before part A and guess the 3D work too low.** The forecast with measured prices is in
-`docs/results.md`: 81 to 90% of views at 20 fps and 90 to 97% at 15 fps, depending on how often the
+`docs/results.md`: 83 to 92% of views at 20 fps and 92 to 98% at 15 fps, depending on how often the
 3D code must be loaded into the code cache.
 
 - **Measured:** M2's drawing code, and a trial that adds texture scale and sloping wall edges. The
@@ -131,8 +131,8 @@ M5 decides the details.
    table.
 7. **Level builder**, integers only: halve the corner coordinates (272 of 8,088 are odd and move by one unit),
    unfold doors, split into convex pieces, mark everything that can change. Rooms whose walls move
-   are checked at five moments of the movement; where a piece stops being convex, the
-   door rises instead and the converter says so. Rooms that turn for ever stand still. Glass and force
+   are checked at five moments of the movement, and at three more between each two of them if they turn;
+   where a piece stops being convex, the door rises instead and the converter says so. Rooms that turn for ever stand still. Glass and force
    fields can go. Rooms that are blown open start shut. Starting heights that lifts take from their
    effects are the business of the game code in M5.
 8. **Texture and object converter** to the engine's format.
@@ -165,15 +165,15 @@ only writes the file this way. Looking for the extra part comes with sound and w
 |---|---|---|---|
 | Wall textures up to 64x64: 188, or 224 with animation, 4 KB each | 896 | Effects and speech | 1,024 |
 | Broken and switched looks, 16 | 64 | Weapons | 144 |
-| Objects placed in the maps, up to 32x32: 403 pictures in 41 textures | 176 | Music | 80 |
+| Objects placed in the maps, up to 32x32: 404 pictures in 41 textures | 176 | Music | 80 |
 | Enemies and boss | 320 | Scripts, object lists, text | 160 |
-| Level geometry (352.3 needed so far) | 384 | Screens and menus | 64 |
+| Level geometry (352.5 needed so far) | 384 | Screens and menus | 64 |
 | Engine and tables, both shapes, and the table of the objects' pictures (1.2) | 160 | | |
 | **Free** | **48** | **Free** | **576** |
 
 The shared part is nearly full, and explosions, shots and debris are not counted yet. With
 colour swaps and narrow walls counted, the real levels ask for more than 224 wall textures. The
-converter keeps those that are seen most and shows 101 others, on 0.9% of all wall, by a similar one.
+converter keeps those that are seen most and shows 101 others, on 0.8% of all wall, by a similar one.
 
 ## Pass conditions
 
@@ -209,7 +209,7 @@ Part B
 
 - **The cost of 3D work is known only from a trial program.** A piece of wall costs 2,891 clocks from the
   code cache and 9,848 from ROM. So M4 must cut the 3D code into stages of less than 512 bytes that each
-  handle many pieces. If it can only do that per piece, the worst level reaches 20 fps in 75% of views
+  handle many pieces. If it can only do that per piece, the worst level reaches 20 fps in 77% of views
   and 15 fps in 86%.
 - **New drawing features may cost more than allowed.** Part A finds out before anything depends on it.
 - **The shared 2 MB is nearly full**, and enemies are only an allowance until they are converted.

@@ -20,6 +20,7 @@ type Notes struct {
 	OnFloor      int            // objects that lie flat on the floor
 	Hidden       int            // objects that only the game sees
 	Endless      int            // rooms that turn for ever; they stand still
+	Fences       int            // walls within one room that can be seen or block; they are gone
 	Panes        int            // sides with glass or a force field, which can go
 	Unseen       int            // sides with a force field that nobody sees
 	Unswitched   int            // those of them that a switch should turn off
@@ -55,6 +56,7 @@ func build(m *mapv7.Map, s *shape, store *pictures.Store, first int) (*level.Lev
 		rises: rising(m), pieces: make([][]int, len(m.Sectors)), numbers: map[cells.Corner]int{}}
 	b.note.Moves, b.note.Stuck = count(b.moves), count(b.stuck)
 	b.note.Endless = b.endless
+	b.note.Fences = b.fences()
 	b.note.Empty, b.note.Lost = len(b.empty), len(b.lost)
 	b.rooms()
 	b.cells()
@@ -74,6 +76,20 @@ func count(list []mover) map[string]int {
 		out[v.tag]++
 	}
 	return out
+}
+
+// fences counts the walls within one room that would do something, if only from one side.
+func (b *builder) fences() int {
+	const does = mapv7.WallSeeThrough | mapv7.WallOneWay | mapv7.WallBlocks | mapv7.WallBlocksShots
+	found := map[int]bool{}
+	for _, sides := range b.folded { // a wall that is cut is there more than once
+		for _, i := range sides {
+			if w := &b.m.Walls[i]; w.Stat&does != 0 || panes[w.OverPic] >= field {
+				found[min(sides[0], sides[1])] = true
+			}
+		}
+	}
+	return len(found)
 }
 
 // rising finds rooms whose floor or ceiling may move while the game runs: all with a tag or an
@@ -211,13 +227,55 @@ func (b *builder) slope(s *mapv7.Sector, stat uint16, slope int16) *level.Slope 
 		length := root(size)
 		return clamp(int(mulDiv(int64(slope)*d, 1<<k, length)), -32767, 32767)
 	}
-	at := b.frame.point(int64(w.X), int64(w.Y))
+	at := b.hinge(s, dx, dy)
 	// It falls to the right of the first wall, seen with y downwards; see docs/input-formats.md.
 	out := &level.Slope{East: along(dy), North: along(dx), X: int(at.X), Y: int(at.Y)}
 	if out.East == 0 && out.North == 0 {
 		return nil
 	}
 	return out
+}
+
+// hinge returns a place on the line of the first wall of a room, which goes along dx, dy. It is where that wall
+// begins, unless a corner of the room is out of its reach and another place is better.
+func (b *builder) hinge(s *mapv7.Sector, dx, dy int64) cells.Point {
+	w, f := &b.m.Walls[s.FirstWall], &b.frame
+	first := f.point(int64(w.X), int64(w.Y))
+	const far = 1 << 32 // more than any place
+	low, high := cells.Point{X: -far, Y: -far}, cells.Point{X: far, Y: far}
+	narrow := func(x0, y0, x1, y1 int64) {
+		low, high = cells.Point{X: max(low.X, x0), Y: max(low.Y, y0)}, cells.Point{X: min(high.X, x1), Y: min(high.Y, y1)}
+	}
+	reaches := func(p cells.Point) bool { return low.X <= p.X && p.X <= high.X && low.Y <= p.Y && p.Y <= high.Y }
+	for _, c := range b.corner[s.FirstWall:][:s.Walls] {
+		for _, p := range c {
+			narrow(p.X-level.SlopeReach, p.Y-level.SlopeReach, p.X+level.SlopeReach, p.Y+level.SlopeReach)
+		}
+	}
+	if reaches(first) {
+		return first
+	}
+	narrow(-32768, -32768, 32767, 32767) // it is a position, too
+	// It is a place on 2 dy x + 2 dx y = c. Take the middle of the part of that line that every corner reaches.
+	c := (f.y-int64(w.Y))*dx - (f.x-int64(w.X))*dy
+	middle := func(low, high, across0, across1, p, q int64) (int64, int64) { // for 2 p u + 2 q v = c, q being the larger one
+		if p != 0 {
+			a, b := divide(c-2*q*across0, 2*p), divide(c-2*q*across1, 2*p)
+			low, high = max(low, min(a, b)), min(high, max(a, b))
+		}
+		u := (low + high) / 2
+		return u, divide(c-2*p*u, 2*q)
+	}
+	var at cells.Point
+	if max(dx, -dx) >= max(dy, -dy) {
+		at.X, at.Y = middle(low.X, high.X, low.Y, high.Y, dy, dx)
+	} else {
+		at.Y, at.X = middle(low.Y, high.Y, low.X, high.X, dx, dy)
+	}
+	if !reaches(at) { // no place does
+		return first
+	}
+	return at
 }
 
 func (b *builder) cells() {
@@ -287,6 +345,16 @@ func (b *builder) find(room int, p cells.Point) int {
 	return none
 }
 
+// holds tells whether a point lies between the walls of a room when the level starts.
+func (b *builder) holds(room int, p cells.Point) bool {
+	s := &b.m.Sectors[room]
+	var walls []cells.Edge
+	for i := int(s.FirstWall); i < int(s.FirstWall)+int(s.Walls); i++ {
+		walls = append(walls, cells.Edge{From: b.corner[i], To: b.corner[b.m.Walls[i].Next]})
+	}
+	return cells.Inside(walls, 0, cells.Point{X: 2 * p.X, Y: 2 * p.Y})
+}
+
 func (b *builder) start() error {
 	h := &b.m.Header
 	p := b.frame.point(int64(h.X), int64(h.Y))
@@ -299,6 +367,11 @@ func (b *builder) start() error {
 		piece = b.find(r, p)
 	}
 	if piece == none {
+		for r := range b.pieces {
+			if err := b.lost[r]; err != nil && b.holds(r, p) {
+				return fmt.Errorf("the level starts in room %d, which cannot be cut into convex pieces: %w", r, err)
+			}
+		}
 		return fmt.Errorf("the level starts outside of all rooms")
 	}
 	// not on a side: a step towards the middle of the piece, if need be

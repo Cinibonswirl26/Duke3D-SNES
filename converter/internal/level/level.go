@@ -162,13 +162,6 @@ func (p Part) bytes() []byte {
 	return append(words(word, p.Scale), byte(p.Down), byte(flags))
 }
 
-func (s Side) size() int {
-	if s.Kind == Cut {
-		return 6
-	}
-	return 12
-}
-
 // pool writes equal records only once.
 type pool struct {
 	data []byte

@@ -13,6 +13,16 @@ const (
 	fillBytes  = 10  // what it takes to fill all that is open with one colour
 )
 
+// Walker.Reached names the limits by these. For a thing that is left out it names all that stand in its way,
+// and for a view that ends early the one that has ended it.
+const (
+	PieceLimit  = iota // MaxEntered
+	ListLimit          // ListBytes
+	ThingLimit         // MaxLater
+	ColumnLimit        // LaterWidth
+	Limits
+)
+
 // Camera is where the viewer is: position in 1/2,048 unit, angle in 1/65,536 of a turn, the row of
 // the horizon counted from 1.
 type Camera struct {
@@ -37,16 +47,17 @@ type Walker struct {
 
 	Picture  *Picture
 	List     []Command
-	Size     int  // bytes of the list, with its end
-	Entered  int  // pieces
-	Work     Work // what M4's code has to do for this view
-	Most     int  // openings that waited at the same time
-	Full     bool // a limit has ended the view early: the rest is filled with one colour
-	Gaps     int  // openings in which rounding left no side
-	LeftOut  int  // things that a limit has left out
-	Compared int  // pairs of objects whose order was looked at
-	Later    int  // things that are drawn after the walls
-	Columns  int  // their columns
+	Size     int          // bytes of the list, with its end
+	Entered  int          // pieces
+	Work     Work         // what M4's code has to do for this view
+	Most     int          // openings that waited at the same time
+	Full     bool         // a limit has ended the view early: the rest is filled with one colour
+	Reached  [Limits]bool // which limits have ended it or left something out
+	Gaps     int          // openings in which rounding left no side
+	LeftOut  int          // things that a limit has left out
+	Compared int          // pairs of objects whose order was looked at
+	Later    int          // things that are drawn after the walls
+	Columns  int          // their columns
 	// LabelFor names what is drawn, for Picture.Labels.
 	LabelFor func(piece, side int, part Op) int32
 
@@ -78,7 +89,7 @@ type opening struct {
 func (w *Walker) Walk(p *Picture, cam Camera) {
 	w.Picture, w.cam = p, cam
 	w.List, w.Size, w.Entered, w.Work, w.Most = nil, 2, 0, Work{}, 0
-	w.Full, w.Gaps, w.LeftOut, w.Later, w.Columns, w.Compared = false, 0, 0, 0, 0, 0
+	w.Full, w.Reached, w.Gaps, w.LeftOut, w.Later, w.Columns, w.Compared = false, [Limits]bool{}, 0, 0, 0, 0, 0
 	w.drawn = map[int]*[128]bool{}
 	w.sin, w.cos = Sine(cam.Angle), Cosine(cam.Angle)
 	p.Clear(cam.Horizon - 1)
@@ -97,7 +108,7 @@ func (w *Walker) Walk(p *Picture, cam Camera) {
 			continue
 		}
 		if w.Entered == MaxEntered {
-			w.end(o.piece)
+			w.end(o.piece, PieceLimit)
 			break
 		}
 		w.Entered++
@@ -125,10 +136,11 @@ func (w *Walker) add(list ...Command) {
 	}
 }
 
-// end fills all that is still open, because a limit is reached. Openings are looked into from the
-// nearest to the farthest, so this is far away, and dark.
-func (w *Walker) end(piece int) {
-	w.Full = true
+// end fills all that is still open with a dark colour, because a limit is reached. Openings are looked into
+// from the nearest to the farthest, so what is missing is mostly far away. But a floor or a ceiling that goes
+// on from room to room is drawn only where it ends, so even the part right in front can be missing.
+func (w *Walker) end(piece, limit int) {
+	w.Full, w.Reached[limit] = true, true
 	w.label(piece, level.None, Close)
 	w.dark(piece, 0, w.View.W)
 }

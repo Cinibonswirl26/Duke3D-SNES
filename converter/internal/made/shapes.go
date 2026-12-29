@@ -109,8 +109,9 @@ func (r *Room) slope(drop, length int32) {
 // floorAt is the height of the floor of a room at a place.
 func (r *Room) floorAt(x, y int32) int32 {
 	a, b := r.Outlines[0][0], r.Outlines[0][1]
-	dx, dy := float64(b.X-a.X), float64(b.Y-a.Y)
-	away := (dx*float64(y+r.origin.Y-a.Y) - dy*float64(x+r.origin.X-a.X)) / math.Hypot(dx, dy)
+	dx, dy := int64(b.X-a.X), int64(b.Y-a.Y)
+	// whole numbers up to here, so that every computer rounds alike
+	away := float64(dx*int64(y+r.origin.Y-a.Y)-dy*int64(x+r.origin.X-a.X)) / math.Sqrt(float64(dx*dx+dy*dy))
 	return r.FloorZ + int32(float64(r.FloorSlope)*away/256)
 }
 
@@ -169,9 +170,18 @@ func wedges(m *Maker) {
 	m.back(2560, 512, 1536, 2560, 3584)
 }
 
+// fence puts a grating between two rooms, one of which lies behind the other.
+func fence(near, far *Room) {
+	for _, w := range []*mapv7.Wall{&near.Outlines[0][2], &far.Outlines[0][0]} {
+		w.Stat, w.OverPic = mapv7.WallSeeThrough, Grating
+	}
+}
+
 // skies has rooms with a sky at all heights next to each other, also sloping ones, and one under a roof.
+// Two of them are behind fences.
 func skies(m *Maker) {
 	m.front(256)
+	var rooms []*Room
 	ceilings := []int32{-8192, -32768, -12288, -4096, -24576, -16384}
 	for i, ceiling := range ceilings {
 		x := int32(i%3)*1365 + int32(i%3)/2
@@ -183,12 +193,16 @@ func skies(m *Maker) {
 		if i%2 == 1 {
 			r.slopeCeiling(4096, 1920)
 		}
+		rooms = append(rooms, r)
 	}
+	fence(rooms[0], rooms[3])
+	fence(rooms[2], rooms[5])
 }
 
-// skyFloors has pits without a bottom next to each other, and water that slopes.
+// skyFloors has pits without a bottom next to each other, one of them behind a fence, and water that slopes.
 func skyFloors(m *Maker) {
 	m.front(512, 3072, 2048, 1024)
+	var rooms []*Room
 	for i, floor := range []int32{4096, 16384, 1024, 8192} {
 		x, y := 1024+1024*int32(i%2), 512+1536*int32(i/2)
 		r := m.Room(-16384-2048*int32(i), floor, Rectangle(x, y, x+1024, y+1536)...)
@@ -200,7 +214,9 @@ func skyFloors(m *Maker) {
 			r.FloorStat, r.FloorPic, r.LoTag = 0, Plaster, 1
 			r.slope(-512, 1536)
 		}
+		rooms = append(rooms, r)
 	}
+	fence(rooms[1], rooms[3])
 }
 
 // sameRoom has a moat that parts a room into two: the bank and the island are one room. On the island is
