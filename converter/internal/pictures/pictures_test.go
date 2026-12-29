@@ -19,8 +19,8 @@ import (
 const (
 	red   = 1 // of full brightness: ramp 1
 	green = 2 // ramp 2
-	dim   = 3 // a red of half the brightness
-	white = 4 // ramp 15
+	dim   = 3 // a red of half the brightness, nearest to brightness 4
+	white = 4 // ramp 11
 	black = 5
 	hole  = 255
 )
@@ -35,7 +35,7 @@ func testPalette() *palette.Palette {
 }
 
 func testRamps() *Ramps {
-	return &Ramps{1: {56, 0, 0}, 2: {0, 56, 0}, 15: {56, 56, 56}}
+	return &Ramps{1: {56, 0, 0}, 2: {0, 56, 0}, 11: {56, 56, 56}}
 }
 
 func tile(w, h int, pixels ...byte) *art.Tile { return &art.Tile{W: w, H: h, Pixels: pixels} }
@@ -56,8 +56,16 @@ func texture(all []byte, p Place) []byte { return all[int(p)*4096:][:4096] }
 
 func TestColour(t *testing.T) {
 	r := &Ramps{3: {63, 32, 1}}
-	for b, want := range [8][3]int{ // (colour x (b + 1) + 4) / 8, rounded down
-		{8, 4, 0}, {16, 8, 0}, {24, 12, 0}, {32, 16, 1}, {39, 20, 1}, {47, 24, 1}, {55, 28, 1}, {63, 32, 1}} {
+	// 31 x ((step + 1) / 16)^3, rounded; the half as large ones come from 31 x 32 / 63 = 15.75
+	reds := [16]int{0, 0, 0, 0, 1, 2, 3, 4, 6, 8, 10, 13, 17, 21, 26, 31}
+	greens := [16]int{0, 0, 0, 0, 0, 1, 1, 2, 3, 4, 5, 7, 8, 11, 13, 16}
+	for step := range 16 {
+		if got, want := r.Shown(3, step), [3]int{reds[step], greens[step], 0}; got != want {
+			t.Errorf("step %d is %v, not %v", step, got, want)
+		}
+	}
+	for b, want := range [8][3]int{ // the last eight steps again, x 63 / 31
+		{12, 6, 0}, {16, 8, 0}, {20, 10, 0}, {26, 14, 0}, {35, 16, 0}, {43, 22, 0}, {53, 26, 0}, {63, 33, 0}} {
 		if got := r.Colour(3, b); got != want {
 			t.Errorf("brightness %d is %v, not %v", b, got, want)
 		}
@@ -67,22 +75,41 @@ func TestColour(t *testing.T) {
 	}
 }
 
+// The status bar and the hardware sprites have the colours of the other ramps.
+func TestUsable(t *testing.T) {
+	want := []int{0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11}
+	if !slices.Equal(Usable, want) {
+		t.Fatalf("textures have the ramps %v", Usable)
+	}
+	p, use := &palette.Palette{}, &[256]int{}
+	for i := range p.Colours {
+		p.Colours[i], use[i] = [3]uint8{uint8(1 + i%63), uint8(i * 7 % 64), uint8(i * 3 % 61)}, 1
+	}
+	r := NewRamps(p, use)
+	for i := range r {
+		if black := r[i] == [3]int{}; black == slices.Contains(want, i) {
+			t.Errorf("ramp %d is %v", i, r[i])
+		}
+		r[i] = [3]int{63, 63, 63} // the others are not picked, even if they fit
+	}
+	for _, i := range want {
+		r[i] = [3]int{}
+	}
+	if ramp, _ := r.Nearest([3]int{63, 63, 63}); ramp != 0 {
+		t.Errorf("white gets ramp %d", ramp)
+	}
+}
+
 func TestNearest(t *testing.T) {
 	r := &Ramps{}
 	for i := range r { // different ramps, all far from each other
 		r[i] = [3]int{8 * (i % 8), 56, 56 * (i / 8)}
 	}
-	for ramp := range 16 {
+	for _, ramp := range Usable {
 		for b := range 8 {
-			for _, seeThrough := range []bool{false, true} {
-				gr, gb := r.Nearest(r.Colour(ramp, b), seeThrough)
-				if last := ramp == 15 && b == 7 && seeThrough; last {
-					if gr == 15 && gb == 7 {
-						t.Error("a see-through picture has the texel that does not exist")
-					}
-				} else if r.Colour(gr, gb) != r.Colour(ramp, b) {
-					t.Errorf("ramp %d, brightness %d becomes %d, %d", ramp, b, gr, gb)
-				}
+			gr, gb := r.Nearest(r.Colour(ramp, b))
+			if r.Colour(gr, gb) != r.Colour(ramp, b) {
+				t.Errorf("ramp %d, brightness %d becomes %d, %d", ramp, b, gr, gb)
 			}
 		}
 	}
@@ -91,27 +118,37 @@ func TestNearest(t *testing.T) {
 	}
 }
 
+// near tells whether two colours differ by rounding to 5 bits at most.
+func near(a, b [3]int) bool {
+	for k := range a {
+		if a[k]-b[k] > 1 || b[k]-a[k] > 1 {
+			return false
+		}
+	}
+	return true
+}
+
 func TestNewRamps(t *testing.T) {
-	// sixteen full colours that are used each get their own ramp, whatever else is in the palette
+	// eleven full colours that are used each get their own ramp, whatever else is in the palette
 	p, use := &palette.Palette{}, &[256]int{}
 	for i := range p.Colours {
 		p.Colours[i] = [3]uint8{uint8(i % 64), uint8(i / 5), 11}
 	}
-	for i := range 16 {
-		p.Colours[10*i] = [3]uint8{63, uint8(4 * i), uint8(60 - 4*i)}
+	for i := range 11 {
+		p.Colours[10*i] = [3]uint8{63, uint8(6 * i), uint8(60 - 6*i)}
 		use[10*i] = 1 + i*i
 	}
 	r := NewRamps(p, use)
 	seen := map[int]bool{}
-	for i := range 16 {
-		c := p.Colours[10*i]
-		ramp, b := r.Nearest([3]int{int(c[0]), int(c[1]), int(c[2])}, false)
-		if got := r.Colour(ramp, b); got != [3]int{int(c[0]), int(c[1]), int(c[2])} {
+	for i := range 11 {
+		c := [3]int{63, 6 * i, 60 - 6*i}
+		ramp, b := r.Nearest(c)
+		if got := r.Colour(ramp, b); !near(got, c) {
 			t.Errorf("colour %v is shown as %v", c, got)
 		}
 		seen[ramp] = true
 	}
-	if len(seen) != 16 {
+	if len(seen) != 11 {
 		t.Errorf("they use %d ramps", len(seen))
 	}
 	if *NewRamps(p, use) != *r {
@@ -122,8 +159,7 @@ func TestNewRamps(t *testing.T) {
 	use[33] = 5
 	p.Colours[33] = [3]uint8{10, 40, 20}
 	r = NewRamps(p, use)
-	ramp, b := r.Nearest([3]int{10, 40, 20}, false)
-	if d := distance(r.Colour(ramp, b), [3]int{10, 40, 20}); d > 3+6+1 {
+	if ramp, b := r.Nearest([3]int{10, 40, 20}); !near(r.Colour(ramp, b), [3]int{10, 40, 20}) {
 		t.Errorf("it is shown as %v", r.Colour(ramp, b))
 	}
 	for i := range r {
@@ -144,14 +180,14 @@ func TestRampsForOftenUsed(t *testing.T) {
 			hues = append(hues, c)
 		}
 	}
-	for rare := range 17 {
+	for rare := range 12 {
 		p, use := &palette.Palette{}, &[256]int{}
-		for i := range 17 {
+		for i := range 12 {
 			p.Colours[i], use[i] = hues[i], 100_000
 		}
 		use[rare] = 1
 		r := NewRamps(p, use)
-		for i := range 17 {
+		for i := range 12 {
 			c := [3]int{int(hues[i][0]), int(hues[i][1]), int(hues[i][2])}
 			if has := slices.Contains(r[:], c); has != (i != rare) {
 				t.Errorf("colour %d is needed least, and colour %d, %v, has a ramp: %v", rare, i, c, has)
@@ -179,8 +215,8 @@ func TestRampsMove(t *testing.T) {
 				continue
 			}
 			c := p.Colours[i]
-			ramp, b := ramps.Nearest([3]int{int(c[0]), int(c[1]), int(c[2])}, false)
-			bright := float64(b+1) / 8
+			ramp, b := ramps.Nearest([3]int{int(c[0]), int(c[1]), int(c[2])})
+			bright := math.Pow(float64(b+9)/16, 3)
 			for k, v := range c {
 				above[ramp][k] += float64(u) * float64(v) * bright
 			}
@@ -201,7 +237,7 @@ func TestRampsMove(t *testing.T) {
 		}
 	}
 	// sometimes a colour changes for ever between two ramps, and what one of them shows with it
-	if shared < 300 || swinging > 3 {
+	if shared < 300 || swinging > 6 {
 		t.Errorf("%d ramps show more than one colour; in %d palettes some are in the wrong place", shared, swinging)
 	}
 }
@@ -247,7 +283,7 @@ func TestSolid(t *testing.T) {
 		t.Fatalf("one texture takes %d bytes", len(got))
 	}
 	// black is the darkest step of the first ramp that has it, ramp 0; so is a hole in a solid picture
-	want := [2][4]byte{{0x1F, 0x2F, 0x1B, 0x08}, {0xFF, 0x1F, 0x08, 0x2F}}
+	want := [2][4]byte{{0x1F, 0x2F, 0x1C, 0x08}, {0xBF, 0x1F, 0x08, 0x2F}}
 	for x := range 64 {
 		for y := range 64 {
 			if got[64*x+y] != want[x%2][y%4] {
@@ -281,8 +317,7 @@ func TestSeeThrough(t *testing.T) {
 	s.Wall(k, 1)
 	s.Arrange(0)
 	got := data(s)
-	// white would be ramp 15, brightness 7, plus 1, which is no byte: it becomes the step below
-	want := [2][4]byte{{0x20, 0x30, 0x1C, 0x09}, {0xFF, 0x20, 0, 0x30}}
+	want := [2][4]byte{{0x20, 0x30, 0x1D, 0x09}, {0xC0, 0x20, 0, 0x30}}
 	for x := range 64 {
 		for y := range 64 {
 			if got[64*x+y] != want[x%2][y%4] {
@@ -364,8 +399,8 @@ func TestShrink(t *testing.T) {
 	k := Key{Picture: 1, W: 2, H: 1}
 	s.Wall(k, 1)
 	s.Arrange(0)
-	// half red is (28, 0, 0), which is brightness 3 of ramp 1; a sample would be all red, or black
-	if got := data(s); got[0] != 0x1B || got[63] != 0x1B || got[64] != 0x08 || got[128] != 0x1B {
+	// half red is (28, 0, 0), nearest to brightness 4 of ramp 1; a sample would be all red, or black
+	if got := data(s); got[0] != 0x1C || got[63] != 0x1C || got[64] != 0x08 || got[128] != 0x1C {
 		t.Errorf("the texels are % X", []byte{got[0], got[63], got[64], got[128]})
 	}
 }
@@ -446,7 +481,7 @@ func TestAnimated(t *testing.T) {
 	if len(got) != 2*32768 || s.Banks() != 2 {
 		t.Fatalf("11 textures take %d bytes in %d banks", len(got), s.Banks())
 	}
-	for i, want := range []byte{0x1F, 0x2F, 0x1B, 0xFF, 0x1F, 0x2F /* still */, 0x1F, 0xFF, 0x1B, 0x2F /* 108, 107, 106, 105 */, 0xFF, 0} {
+	for i, want := range []byte{0x1F, 0x2F, 0x1C, 0xBF, 0x1F, 0x2F /* still */, 0x1F, 0xBF, 0x1C, 0x2F /* 108, 107, 106, 105 */, 0xBF, 0} {
 		if one := texture(got, Place(i)); one[0] != want || one[4095] != want {
 			t.Errorf("texture %d is %02X, not %02X", i, one[0], want)
 		}
@@ -476,13 +511,13 @@ func TestSwap(t *testing.T) {
 		}
 	}
 	got := data(s)
-	for i, want := range [][2]byte{{0x1F, 0x2F}, {0x2F, 0xFF}, {0x1F, 0x2F}} {
+	for i, want := range [][2]byte{{0x1F, 0x2F}, {0x2F, 0xBF}, {0x1F, 0x2F}} {
 		if one := texture(got, Place(i)); one[0] != want[0] || one[1] != want[1] {
 			t.Errorf("texture %d is % X, not % X", i, one[:2], want)
 		}
 	}
-	// objects are stored plus 1, and the brightest texel does not exist
-	for i, want := range [][2]byte{{0x20, 0x30}, {0x30, 0xFF}, {0x20, 0x30}} {
+	// objects are stored plus 1
+	for i, want := range [][2]byte{{0x20, 0x30}, {0x30, 0xC0}, {0x20, 0x30}} {
 		r := s.Object(1, []int{0, 7, 9}[i], 1, 2)
 		if one := texture(got, r.Place)[64*r.Column+r.Row:]; one[0] != want[0] || one[1] != want[1] {
 			t.Errorf("object %d is % X, not % X", i, one[:2], want)
@@ -493,7 +528,7 @@ func TestSwap(t *testing.T) {
 // Floors have one colour: that of their picture's mean.
 func TestFloor(t *testing.T) {
 	s := NewStore(map[int]*art.Tile{1: flat(3, 3, green), 2: tile(2, 1, red, black), 3: flat(1, 1, white)}, testPalette(), map[int]*[256]uint8{7: {green: red}})
-	floors := []struct{ picture, swap, ramp, dark int }{{1, 0, 2, 0}, {1, 7, 1, 0}, {2, 0, 1, 4}, {3, 0, 15, 0}, {99, 0, 0, 0}}
+	floors := []struct{ picture, swap, ramp, dark int }{{1, 0, 2, 0}, {1, 7, 1, 0}, {2, 0, 1, 3}, {3, 0, 11, 0}, {99, 0, 0, 0}}
 	for _, f := range floors { // announced, as in the first of the two passes of the converter
 		s.Floor(f.picture, f.swap)
 	}
@@ -544,7 +579,7 @@ func TestPackMany(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	tiles := map[int]*art.Tile{500: flat(1, 1, white)}
 	colours := []byte{red, green, dim, white}
-	texels := []byte{0x20, 0x30, 0x1C, 0xFF}
+	texels := []byte{0x20, 0x30, 0x1D, 0xC0}
 	type object struct{ picture, w, h int }
 	var objects []object
 	for i := range 400 {

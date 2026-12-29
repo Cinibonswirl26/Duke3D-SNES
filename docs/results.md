@@ -144,6 +144,7 @@ file for the tests.
 | Pictures drawn by the emulated GSU from the walk's lists that differ from the reference | 0 of 1,440 |
 | Crashes in 1,000,000 damaged inputs for each of the four readers, and 20,000 for the whole converter | 0 |
 | Real levels that fit the format and the ROM table | 6 of 6 |
+| Colours of the six levels, textures and light together: error, and how much darker than the original | 2.4 of 63, 5% |
 | Systems on which GitHub builds the converter, tests it and gets the same bytes from the made levels | Linux on x86-64 and ARM, Windows, macOS |
 
 - **Flat pictures:** none of 0.79 million pixels shows a texel of the picture beside it. In a run with 1,000

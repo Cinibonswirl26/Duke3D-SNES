@@ -407,7 +407,7 @@ func (s *Store) Floor(picture, swap int) (ramp, dark int) {
 		v = &[2]int{}
 		if t := s.Tile(picture); t != nil {
 			c, _, _ := s.average(t, swap, 0, 1, 1, 0, 1, 1)
-			r, b := s.Ramps.Nearest(c, false)
+			r, b := s.Ramps.Nearest(c)
 			v = &[2]int{r, steps - 1 - b}
 		}
 		s.floors[k] = v
@@ -426,7 +426,7 @@ func (s *Store) draw(texture []byte, picture, swap, x, y, w, h int, seeThrough b
 			c, covered, all := s.average(t, swap, i, i+1, w, j, j+1, h)
 			var texel int
 			if !seeThrough || 2*covered >= all {
-				ramp, bright := s.Ramps.Nearest(c, seeThrough)
+				ramp, bright := s.Ramps.Nearest(c)
 				texel = ramp<<4 | 8 + bright
 				if seeThrough {
 					texel++

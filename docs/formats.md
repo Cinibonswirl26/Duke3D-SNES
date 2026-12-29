@@ -312,10 +312,25 @@ first row + rows are at most 64.
 
 ## Textures, 4,096 bytes each
 
-64 columns of 64 texels, each column from top to bottom, columns from left to right. A texel is ramp x 16 + brightness, 8 (dark) to 15.
+64 columns of 64 texels, each column from top to bottom, columns from left to right. A texel is ramp x 16
++ step, and its step is 8 (dark) to 15. Light and distance take up to 8 off.
 
-See-through textures and pictures of objects are stored plus 1, and 0 is transparent. So their ramps
-are 0 to 14, or 15 without its brightest step.
+See-through textures and pictures of objects are stored plus 1, and 0 is transparent.
+
+## Colours
+
+The window can show all 256 colours of the console: 16 ramps of 16 steps. It shares them:
+
+| Ramps | Colours | Who |
+|---|---|---|
+| 0 to 6, 8 to 11 | 0 to 111, 128 to 191 | Textures, floors, ceilings, skies |
+| 7 | 112 to 127 | Status bar |
+| 12 to 15 | 192 to 255 | Hardware sprites: weapon, crosshair |
+
+In a converted level, step i shows ((i + 1) / 16)^3 of the full colour of its ramp. *Experiment:* the
+original's own table of shades darkens almost evenly down to black. With whole steps taken off a texel, the
+third power comes closest to that. Over the textures and the light of the six levels its error is 2.4 of
+63, and they are 5% darker than the original; with even steps it is 4.3, and they are 37% darker.
 
 ## Game Pak RAM
 

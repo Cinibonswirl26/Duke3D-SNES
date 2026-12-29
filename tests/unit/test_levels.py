@@ -552,6 +552,11 @@ class Rebuild:
         return bad
 
 
+def strength(brightness):
+    """How much of its full colour a ramp shows for a texel of brightness 0 to 7."""
+    return ((np.asarray(brightness) + 9) / 16) ** 3
+
+
 class Pictures:
     """What is stored as textures and pictures in a ROM, against the pictures of the game file."""
 
@@ -566,7 +571,7 @@ class Pictures:
         raw = np.frombuffer(self.rom, np.uint8, 4096, at).reshape(64, 64).astype(int)
         seen = raw > 0 if see_through else np.ones(raw.shape, bool)
         raw = raw - see_through & 255
-        return np.dstack([self.ramps[raw >> 4] * ((raw & 7)[..., None] + 1) / 8 * seen[..., None], seen])
+        return np.dstack([self.ramps[raw >> 4] * strength(raw & 7)[..., None] * seen[..., None], seen])
 
     def wall(self, key, place):
         """How much a texture differs from the picture that belongs there."""
@@ -594,7 +599,7 @@ class Pictures:
         """How much worse the colour of a floor fits the mean colour of its picture than the nearest one.
         A picture that is darker than its ramp adds to the light of the shade."""
         mean = self.game.small(picture, swap, 1, 1, False)[0, 0, :3]
-        shown = self.ramps[:, None] * np.arange(8, 0, -1)[:, None] / 8          # by ramp and steps of darkness
+        shown = self.ramps[:, None] * strength(np.arange(7, -1, -1))[:, None]   # by ramp and steps of darkness
         far = np.sqrt(((shown - mean) ** 2).sum(-1))
         dark = [d for d in range(8) if min(7, d + light_of_shade) == light_there]
         return min((far[ramp, d] for d in dark), default=99) - far.min()
