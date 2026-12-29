@@ -181,29 +181,32 @@ func (s *Store) Arrange(limit int) {
 			next += Place(len(s.walls[i].frames))
 		}
 	}
-	// objects: rows of pictures, the tallest first
+	// objects: rows of pictures, the tallest first, each picture in the first row that has space
 	order := make([]int, len(s.objects))
 	for i := range order {
 		order[i] = i
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(s.objects[b].H, s.objects[a].H) })
 	s.regions = make([]Region, len(s.objects))
-	first, x, y, tall := next, 0, 0, 0
+	type row struct{ sheet, x, y int }
+	var rows []row
+	var used []int // height of all rows of each sheet
 	for _, i := range order {
 		k := s.objects[i]
-		if x+k.W > Side {
-			x, y, tall = 0, y+tall, 0
+		at := slices.IndexFunc(rows, func(r row) bool { return r.x+k.W <= Side })
+		if at < 0 {
+			sheet := slices.IndexFunc(used, func(h int) bool { return h+k.H <= Side })
+			if sheet < 0 {
+				sheet, used = len(used), append(used, 0)
+			}
+			at, rows = len(rows), append(rows, row{sheet, 0, used[sheet]})
+			used[sheet] += k.H
 		}
-		if y+k.H > Side {
-			x, y, tall, next = 0, 0, 0, next+1
-		}
-		s.regions[i] = Region{next, x, y, k.W, k.H}
-		x, tall = x+k.W, max(tall, k.H)
+		r := &rows[at]
+		s.regions[i] = Region{next + Place(r.sheet), r.x, r.y, k.W, k.H}
+		r.x += k.W
 	}
-	if len(order) > 0 {
-		next++
-	}
-	s.sheets = int(next - first)
+	s.sheets = len(used)
 	s.arranged = true
 }
 

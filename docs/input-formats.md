@@ -121,3 +121,29 @@ The ModdingWiki says that angle 0 is north. In the levels it is +x.
 **Still open:** which way the shift in a picture's extra word moves an object up or down. The levels
 do not tell (54% against 46% of 83 cases). It will show when the first converted level is compared
 with the original by eye, in M7.
+
+## What the converter does with it
+
+What the game's tags and effects do comes from public guides:
+[room tags](https://wiki.eduke32.com/wiki/Sector_Tag_Reference_Guide),
+[effects](https://wiki.eduke32.com/wiki/Sector_Effector_Reference_Guide),
+[blasts](https://wiki.eduke32.com/wiki/Category:Editing_C-9_Effects),
+[tags and effects](https://infosuite.duke4.net/index.php?page=references_tags) and
+[special pictures](http://infosuite.duke4.net/index.php?page=references_special_textures).
+
+- **Rooms** are cut into convex pieces. Doors that are stored folded, with walls that lie on each other,
+  start 1/64 of their way open or less, so that no piece is empty.
+- **Moving walls** must keep every piece convex at five moments of their way. If they do not, the
+  converter tries a way that starts later or stops earlier. If that fails too, the door rises instead.
+  Two sliding doors that belong together share the line where they meet.
+- **Rooms that turn for ever** stand still: no fixed set of convex pieces survives a whole turn. Only
+  the quarter turn of tag 30 is tried.
+- **Rooms that are blown open** are stored open. They start shut, at the height of their effect. A sky
+  above them looks like the nearest ordinary ceiling until then.
+- **Glass** (pictures 503, 510) and **force fields** (663) become see-through walls that can go. Fields stop
+  everything, also where their bits do not say so. Field 230 stops everything and is never drawn.
+- **Textures** get sides of 1 to 64 texels. One that would show more than 2 texels per unit is halved, or
+  shows a part of its picture if the wall is short. A colour swap makes a texture of its own. At most
+  224 are kept. As long as there are more, the one that would be missed least is shown by the one most
+  like it: least seen, times how much the two differ.
+- **Left out:** objects flat on the floor, and objects outside of all rooms.

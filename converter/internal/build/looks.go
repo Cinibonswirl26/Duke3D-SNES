@@ -17,8 +17,25 @@ type paint struct {
 	from          *mapv7.Wall
 	hangs         int
 	seeThrough    bool
+	pane          int   // the first wall of the pane of glass or force field that it is, or none
 	tall          int64 // how high the part is, in 1/8 unit
 }
+
+// change is a texture that can change. Each pane has its own, because it can be gone.
+type change struct {
+	pictures.Key
+	pane int
+}
+
+// Pictures of see-through walls that can go while the game runs; see
+// http://infosuite.duke4.net/index.php?page=references_special_textures.
+const (
+	glass       = 1 + iota // breaks
+	field                  // stops everything until it is switched off
+	unseenField            // the same, but it is never drawn
+)
+
+var panes = map[int16]int{503: glass, 510: glass, 230: unseenField, 663: field}
 
 // colour returns the number of a colour swap, or 0 if it changes nothing.
 func (b *builder) colour(swap uint8) int {
@@ -105,9 +122,9 @@ func (b *builder) look(side *level.Side, seg *segment, paints []*paint) {
 		// whole texels that this part is shifted by against the others
 		part.Texture.Shift = int(divide((int64(p.from.PanX)-pan)*num, den) & 63)
 		place, frames := b.store.Wall(k, min(length, 1024)*min(p.tall, 512)>>6)
-		if frames > 1 {
+		if frames > 1 || p.pane != none {
 			_, ticks := b.store.Frames(p.picture)
-			part.Changing = b.changing(k, place, frames, t.Kind == 1, ticks)
+			part.Changing = b.changing(change{k, p.pane}, place, frames, t.Kind == 1, ticks)
 		} else {
 			part.Texture.Bank, part.Texture.Slot = pictures.At(place, b.first)
 		}
@@ -127,8 +144,8 @@ func nearestPower(a, b int64) int {
 	return int(p)
 }
 
-// changing returns the number of an animated texture in this level.
-func (b *builder) changing(k pictures.Key, place pictures.Place, n int, back bool, ticks int) int {
+// changing returns the number of a texture that changes in this level.
+func (b *builder) changing(k change, place pictures.Place, n int, back bool, ticks int) int {
 	if i, ok := b.changes[k]; ok {
 		return i
 	}
@@ -144,7 +161,7 @@ func (b *builder) paint(picture int16, from *mapv7.Wall, hangs int, seeThrough b
 		b.note.noPicture++
 		return nil
 	}
-	return &paint{int(picture), b.colour(from.Pal), from, hangs, seeThrough, int64(max(tall, 8))}
+	return &paint{int(picture), b.colour(from.Pal), from, hangs, seeThrough, none, int64(max(tall, 8))}
 }
 
 // hang picks what a part hangs from: the second choice if the wall says so.
@@ -186,9 +203,23 @@ func (b *builder) open(side *level.Side, seg *segment) {
 		}
 		paints[1] = b.paint(from.Pic, from, hang(from, level.OtherFloor, level.OwnCeiling), false, q.Floor-r.Floor)
 	}
-	if w.Stat&mapv7.WallSeeThrough != 0 {
+	kind := panes[w.OverPic]
+	if kind == field || kind == unseenField { // they stop everything, whatever their bits say
+		side.Blocks, side.BlocksShots = true, true
+	}
+	switch {
+	case kind == unseenField:
+		b.note.Unseen++
+		if w.LoTag != 0 || o.LoTag != 0 {
+			b.note.Unswitched++
+		}
+	case kind == field, w.Stat&mapv7.WallSeeThrough != 0:
 		if p := b.paint(w.OverPic, w, hang(w, level.LowerCeiling, level.HigherFloor), true,
 			min(r.Ceiling, q.Ceiling)-max(r.Floor, q.Floor)); p != nil {
+			if kind != 0 {
+				b.note.Panes++
+				p.pane = min(seg.wall, other.wall)
+			}
 			side.Kind, paints = level.Grate, append(paints, p)
 		}
 	}

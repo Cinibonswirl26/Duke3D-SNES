@@ -59,6 +59,9 @@ func TestRealLevels(t *testing.T) {
 	n, part := e.Store.Replaced()
 	t.Logf("%d textures of walls, %d of objects with %d pictures; %d are not shown, on %.1f%% of all wall",
 		walls, objects, e.Store.Pictures(), n, float64(part)/10)
+	if walls > WallTextures || objects > ObjectTextures {
+		t.Error("too many textures")
+	}
 	image, sum := rom.New(40, 24), 0
 	for i, l := range e.Levels {
 		_, size, err := l.Write(image)

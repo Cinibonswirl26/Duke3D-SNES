@@ -4,6 +4,7 @@ package build
 
 import (
 	"fmt"
+	"slices"
 
 	"slipway/internal/cells"
 	"slipway/internal/level"
@@ -18,6 +19,12 @@ type Notes struct {
 	Outside      int            // objects that are in no room
 	OnFloor      int            // objects that lie flat on the floor
 	Hidden       int            // objects that only the game sees
+	Endless      int            // rooms that turn for ever; they stand still
+	Panes        int            // sides with glass or a force field, which can go
+	Unseen       int            // sides with a force field that nobody sees
+	Unswitched   int            // those of them that a switch should turn off
+	Blown        int            // rooms that are blown open; they start shut
+	Roofed       int            // those of them whose sky looks like a ceiling until then
 	cropped      int
 	noPicture    int
 }
@@ -32,7 +39,7 @@ type builder struct {
 	first   int // bank of the first texture
 	out     *level.Level
 	note    Notes
-	changes map[pictures.Key]int
+	changes map[change]int
 	rises   []bool // rooms whose floor or ceiling can move
 	pieces  [][]int
 	numbers map[cells.Corner]int // of moving corners
@@ -44,9 +51,10 @@ func Build(m *mapv7.Map, store *pictures.Store, first int) (*level.Level, *Notes
 }
 
 func build(m *mapv7.Map, s *shape, store *pictures.Store, first int) (*level.Level, *Notes, error) {
-	b := &builder{shape: s, store: store, first: first, out: &level.Level{}, changes: map[pictures.Key]int{},
+	b := &builder{shape: s, store: store, first: first, out: &level.Level{}, changes: map[change]int{},
 		rises: rising(m), pieces: make([][]int, len(m.Sectors)), numbers: map[cells.Corner]int{}}
 	b.note.Moves, b.note.Stuck = count(b.moves), count(b.stuck)
+	b.note.Endless = b.endless
 	b.note.Empty, b.note.Lost = len(b.empty), len(b.lost)
 	b.rooms()
 	b.cells()
@@ -93,13 +101,65 @@ func rising(m *mapv7.Map) []bool {
 	return out
 }
 
+// shut returns a room as it is when the level starts. Rooms that are blown open are stored open.
+// The guides (https://infosuite.duke4.net/index.php?page=references_tags and
+// https://wiki.eduke32.com/wiki/Category:Editing_C-9_Effects) say: if the effect points down, the
+// nearer one of floor and ceiling starts at its height, otherwise both do. A sky looks like the
+// ordinary ceiling next to it until then.
+func (b *builder) shut(room int) *mapv7.Sector {
+	s := &b.m.Sectors[room]
+	at := slices.IndexFunc(b.m.Sprites, func(p mapv7.Sprite) bool {
+		return p.Pic == effectObject && p.LoTag == effectBlast && int(p.Sector) == room
+	})
+	if at < 0 {
+		return s
+	}
+	b.note.Blown++
+	p, out := &b.m.Sprites[at], *s
+	down := int(p.Angle)&(turn-1) == turn/4 // y grows downwards
+	up, below := int64(s.CeilingZ)-int64(p.Z), int64(s.FloorZ)-int64(p.Z)
+	ceiling := max(up, -up) < max(below, -below)
+	if ceiling || !down {
+		out.CeilingZ = p.Z
+	}
+	if !ceiling || !down {
+		out.FloorZ = p.Z
+	}
+	if s.CeilingStat&mapv7.Parallax != 0 {
+		if o := b.ordinary(room); o != nil {
+			out.CeilingStat &^= mapv7.Parallax
+			out.CeilingPic, out.CeilingShade, out.CeilingPal = o.CeilingPic, o.CeilingShade, o.CeilingPal
+			b.note.Roofed++
+		}
+	}
+	return &out
+}
+
+// ordinary returns the room without a sky that is the fewest rooms away, or nil.
+func (b *builder) ordinary(room int) *mapv7.Sector {
+	seen := make([]bool, len(b.m.Sectors))
+	seen[room] = true
+	for next := []int{room}; len(next) > 0; next = next[1:] {
+		s := &b.m.Sectors[next[0]]
+		if s.CeilingStat&mapv7.Parallax == 0 {
+			return s
+		}
+		for _, w := range b.m.Walls[s.FirstWall:][:s.Walls] {
+			if o := int(w.OtherSector); o >= 0 && !seen[o] {
+				seen[o], next = true, append(next, o)
+			}
+		}
+	}
+	return nil
+}
+
 func (b *builder) rooms() {
 	moving := map[int]bool{}
 	for _, v := range b.moves {
 		moving[v.room] = true
 	}
 	for i := range b.m.Sectors {
-		s := &b.m.Sectors[i]
+		s := b.shut(i)
 		r := level.Room{Floor: b.frame.height(int64(s.FloorZ)), Ceiling: b.frame.height(int64(s.CeilingZ))}
 		paint := func(picture int16, swap uint8, shade int8, sky bool) level.Paint {
 			ramp, dark := b.store.Floor(int(picture), b.colour(swap))

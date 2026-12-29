@@ -72,64 +72,81 @@ The on-screen check compares every pixel, with the hand-held tool, the sight and
 
 New: any texture scale, sloping wall edges, sloping floors and ceilings, see-through walls, flat
 pictures on walls, mirrored and upside-down textures. **All pass conditions met.** The checks run
-in `tests/emu/test_draw.py` and `tests/unit/test_portal.py`.
+in `tests/emu/test_draw.py`, `tests/unit/test_portal.py` and `tests/unit/test_things.py`.
 
 | | Tall | Wide | Limit |
 |---|---|---|---|
 | Views on the path that differ from the reference | 0 of 527 | 0 of 527 | 0 |
-| Random draw lists that differ, in three emulators | 0 of 150 | 0 of 150 | 0 |
+| Draw lists that differ: random, every pair of extremes, one kind at a time, crowded | 0 of 948 | 0 of 900 | 0 |
 | Wrong fields on screen along the path, in each of five emulators | 0 | 0 | 0 |
-| Clocks to set up a piece, average over the mix of the real levels | 1,674 | 1,703 | 3,000 |
-| Clocks per wall column, average over the path | 435 | 439 | 450, 460 |
+| Clocks to set up a piece, average over the mix of the real levels | 1,707 | 1,735 | 3,000 |
+| Clocks per wall column, average over the path | 439 | 442 | 450, 460 |
 | ... more if its edges slope | +60 | +60 | |
 | Clocks per wall pixel | 10 | 11 | 11.5 |
 | Clocks more for a pixel of a sloped floor | 0 | 0 | 5 |
-| See-through wall: set up / per column / per pixel | 3,296 / 410 / 12 | 3,420 / 421 / 13 | |
-| Fields to draw a view: median, 95%, most | 1.13, 1.46, 1.89 | 1.18, 1.53, 1.94 | |
+| See-through wall: set up / per column / per pixel | 3,342 / 373 / 12 | 3,387 / 384 / 13 | |
+| Fields to draw a view: median, 95%, most | 1.13, 1.47, 1.90 | 1.18, 1.54, 1.92 | |
 
 - **What a wall column includes:** its scale and texture position, both edges and one strip of
   texture, without the pixels. Extra strips, floor columns and what a view costs once come on top;
   they are 18 to 20% of a view. So do not multiply the two averages to get the cost of a view.
+- **Some textures need a code load of their own** for each piece. Extra clocks, tall / wide: upside
+  down 1,918 / 2,012, see-through 2,422 / 2,595, both 2,530 / 2,625, texels 8 rows high or more
+  2,213 / 2,254. These were measured before the last changes, which made see-through columns faster.
 - **The random lists reach every limit**: 8,192 bytes, 48 things to draw later, 640 columns
   of them, edges at the largest and smallest rows. They also show that nothing outside the picture
   and the engine's own memory is written.
 - **1.1 million wall pixels were compared with the exact point their ray hits**, in rooms with
   sloping floors, drawn by the reference renderer, which the GSU matches byte for byte. Edges are
-  never a row off, and textures at most half a texel or, in the distance, half a pixel.
-- **Where a texture repeats**, one or two rows can show the texture column beside the right one.
+  never a row off, and textures at most half a texel or, in the distance, half a pixel. Objects and
+  see-through walls were compared the same way; a picture that faces the viewer can be 1 row off.
+- **Where a texture repeats**, up to 2 rows can show the texture column beside the right one.
 - **Walls nearer than 16 units (tall) or 9 (wide)** are more than the numbers can express. They are
-  drawn a little farther away and larger, with textures up to 5 texels off.
+  drawn a little farther away and larger, with textures up to 5 texels off. Objects that face the
+  viewer are left out when they are that near.
+- **Very steep floors are not proven.** Slopes were compared up to 0.4 (tall) and 0.8 (wide). Beyond
+  that, a floor can be up to 6 shades too dark.
 
-Separate agents then tried to break the code, the tests and these claims. They found three picture
-errors: textures drifting by up to 13 texels close to a wall, a wrong last row on over half of the
-walls whose texture ends at the floor, and stretches of up to 22 wrong rows at texture repeats. The
-ray comparison found a fourth: textures hanging too high or low in sloping rooms. All are fixed in
-the numbers above. One agent changed the drawing code in 4,005 single places: 3,665 changes
+Separate agents tried to break the code, the tests and these claims, twice. The first time they found
+three picture errors: textures drifting by up to 13 texels close to a wall, a wrong last row on over
+half of the walls whose texture ends at the floor, and stretches of up to 22 wrong rows at texture
+repeats. The ray comparison found a fourth: textures hanging too high or low in sloping rooms. All are
+fixed in the numbers above. One agent changed the drawing code in 4,005 single places: 3,665 changes
 gave wrong pictures, hung, or did not assemble; 335 make no difference to any picture; the other
 5 got past the tests, which now catch them too.
 
-### Forecast for the real levels, run again
+### The level format, checked by reading it
 
-40,000 random standing places per level, as in `docs/m3-plan.md`, now with the measured costs of
-all drawing. Wide shape, the slower one:
+`docs/formats.md` was given to agents who had not seen the code. One wrote a reader from it, one typed
+a level by hand, and one held the format against the six real levels. That led to 35 corrections. Now
+`tools/level.py`, written from the document alone, finds 0 broken rules in the hand-made level and in
+all six converted ones. Of 6,000 random damages inside records it noticed every one that broke a rule.
 
-| Level | 20 fps | 15 fps | 20 fps if 3D work costs double | 15 fps, the same |
+### Forecast for the real levels, with measured prices
+
+The converter now builds the six real levels, and the reference walks them the way the GSU will.
+1,800 random places per shape where a player can stand, doors as they are when the level starts:
+
+| | Tall: 20 fps | 15 fps | Wide: 20 fps | 15 fps |
 |---|---|---|---|---|
-| E1L1 | 95.2% | 99.7% | 82.5% | 97.4% |
-| E1L2 | 93.0% | 99.3% | 85.2% | 94.1% |
-| E1L3 | 96.3% | 99.7% | 88.3% | 97.8% |
-| E1L4 | 96.7% | 99.7% | 92.6% | 97.5% |
-| E1L5 | 95.7% | 99.3% | 88.9% | 96.2% |
-| E1L6 | 96.7% | 99.4% | 93.4% | 97.2% |
+| Earlier forecast, guessed 3D prices, same views | 97% | 99.9% | 97% | 99.8% |
+| Measured prices, 3D code always in the GSU's code cache | 91% | 97% | 90% | 97% |
+| ... and one code load for each piece entered | 86% | 95% | 85% | 94% |
+| ... and two code loads for each piece entered | 82% | 91% | 81% | 90% |
 
-- **Still guessed:** the 3D work, collision (75,000 clocks a picture) and 10% on top of everything.
-  The guess that matters most is 1,000 clocks of 3D work per piece. Not counted: moving enemies,
-  shots, waiting for the CPU.
-- **The earlier forecast missed pieces** of which only a floor or ceiling shows. This one counts
-  them, and a second program, written separately, agrees with the count.
+With two loads, the worst level reaches 20 fps in 75% of views (E1L3) and 15 fps in 86% (E1L5). A
+typical view takes 1.8 to 1.9 fields, the slowest 5% take 4.3 to 5.0 or more with one or two loads.
+With every door open at once, all shares are 2 to 3 points lower.
+
+- **Measured:** drawing. All 7,200 lists, doors shut and open, ran on the emulated GSU, and every
+  picture matched the reference.
+- **Measured on a trial program, not the real one:** 3D work. A piece of wall takes 2,891 clocks, not
+  the 1,000 that were guessed. Run from ROM instead of the code cache it takes 9,848.
+- **Still guessed:** sloping edges and planes (about 1,400 clocks each), objects, collision (75,000 clocks
+  a picture) and 10% on top of everything. Not counted: moving enemies, shots, waiting for the CPU.
+- **What decides it now** is how well the 3D code fits into the 512-byte code cache. That is the first
+  question of M4.
 - **Sloping edges are common in one level**: 56% of all pieces in E1L5, 4 to 21% in the others.
-- **Limits of a view, worst level:** the draw list is too short in 0.6% of views (E1L6), 48 objects
-  are too few in 2.9% (E1L2), 640 object columns in 0.07%, 256 rooms in 0.35%.
 
 ### Speed in Snes9x
 
@@ -219,4 +236,4 @@ Counts from one owner's own v1.4 GRP (44,348,015 bytes). Numbers only; no conten
 The planning guess was 400 sectors, 2,400 walls and 550 sprites, so the converter (M3)
 has more to handle than planned. All eight `E1` maps together use 239 different wall and floor
 textures. These six levels use 188 on walls, or 224 with animation frames: 896 KB in the engine's
-format. Forecasts of speed and memory are in `docs/m3-plan.md`.
+format. The forecast of memory is in `docs/m3-plan.md`.

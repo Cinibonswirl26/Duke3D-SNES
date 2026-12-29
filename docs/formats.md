@@ -40,7 +40,7 @@ What the engine computes from these (not stored in a level):
 | Depth | unit | walls: see "Limits of a view" |
 | Scale s = 4,096 x focal rows / depth | 16.16 | 129 to 32,700 |
 | Height that a texture hangs from, less the eye | 1/8 unit | needs 17 bits |
-| Height above the eye in a draw list | 1/16 unit, s16 | within 2,047 units; what is farther up or down is drawn as if it were there |
+| Height above the eye in a draw list | 1/16 unit, s16 | within 2,047 units; an edge that is farther up or down goes to the command for sloping edges |
 | Horizon | row | 1 to 128 |
 
 Focal rows are 128 (tall) and 73.14 (wide).
@@ -218,7 +218,8 @@ there, so a wall can use a part of an opening's look.
 ## Changing textures, 4 bytes each
 
 A changing texture is one that is animated, or that the game swaps (a switch, a broken window). The
-current word of each is in Game Pak RAM.
+current word of each is in Game Pak RAM. Every pane of glass and every force field has one of its own,
+which its two sides share if they show the same texture, so it can go without the others.
 
 | At | Type | Meaning |
 |---|---|---|
@@ -365,6 +366,7 @@ Things of the player's levels that have no place in it:
 - Objects that hang upside down and face the viewer (13); they are drawn upright
 - A visibility for each room (51% of the rooms have one)
 - Rooms that turn for ever; they stand still
+- Rooms that slope and move sideways; they are level
 - Colour swaps: a swapped texture is stored as a texture of its own
 
 ## Levels as text, for tests

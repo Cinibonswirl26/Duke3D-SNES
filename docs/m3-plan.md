@@ -23,8 +23,9 @@ get (it stops at blocking walls and follows lifts and teleporters).
 | E1L6 | 1,924 | 502 | 48 | 95.7% | 99.1% | 93.5% | 97.0% |
 
 The shares are the views drawn in time, for the wide shape, which is the slower one. **They were
-made before part A.** The forecast with measured costs is in `docs/results.md`; it is up to 4 points
-better and nowhere more than 0.4 worse.
+made before part A and guess the 3D work too low.** The forecast with measured prices is in
+`docs/results.md`: 81 to 90% of views at 20 fps and 90 to 97% at 15 fps, depending on how often the
+3D code must be loaded into the code cache.
 
 - **Measured:** M2's drawing code, and a trial that adds texture scale and sloping wall edges. The
   trial matched its model in 2,100 random piece lists. The upload adds 0.31 field.
@@ -86,7 +87,7 @@ What gets drawn how:
 | See-through wall | kept with its column window, drawn back to front with the objects |
 | One-way wall | solid |
 | Object flat on a wall | drawn like a see-through wall |
-| Object flat on the floor | drawn facing the viewer, or left out if that looks wrong |
+| Object flat on the floor | left out: 59 in the six levels. 44 of them block the way; M5 keeps those for collision |
 | Object wider than its piece | listed in every piece it touches; drawn in every opening that shows it, at most once per screen column |
 | Sky | M2's gradient; no wall above an opening between two sky rooms |
 
@@ -110,13 +111,15 @@ Space for those fills is kept free, so there is never a crash or a hole.
 | `$9000` job parameters, column work, object windows | 4,608 |
 | `$A200` draw list | 8,192 |
 | `$C200` changeable heights and light, 640 rooms | 5,120 |
-| `$D600` objects that can move or change, 352 | 4,224 |
+| `$D600` objects that move or have changed, 352 | 4,224 |
 | `$E680` which of them are in which piece | 2,688 |
 | `$F100` openings waiting, 128 | 768 |
-| `$F400` moved corners, collision | 3,072 |
+| `$F400` moved corners 1,024, changing textures 512, broken objects 256, collision 1,280 | 3,072 |
 
-Objects that never change are listed in ROM. How many can change per level is still to be counted;
-that may shift the split between the two object areas.
+Objects that never change are listed in ROM. Counted: 240 to 466 objects per level can move or
+change, so 352 places are too few in E1L2 and E1L5. Breakable objects that are still whole therefore
+stay in ROM, with one bit each in RAM that says whether they are gone. That leaves at most 294 per level.
+M5 decides the details.
 
 **You get:** a clip of the original demo with slopes, a grate and scaled textures, in both shapes.
 
@@ -128,8 +131,10 @@ that may shift the split between the two object areas.
    table.
 7. **Level builder**, integers only: halve the corner coordinates (272 of 8,088 are odd and move by one unit),
    unfold doors, split into convex pieces, mark everything that can change. Rooms whose walls move
-   are checked at the start, middle and end of the movement; where a piece stops being convex, the
-   door rises instead and the converter says so.
+   are checked at five moments of the movement; where a piece stops being convex, the
+   door rises instead and the converter says so. Rooms that turn for ever stand still. Glass and force
+   fields can go. Rooms that are blown open start shut. Starting heights that lifts take from their
+   effects are the business of the game code in M5.
 8. **Texture and object converter** to the engine's format.
 9. **Reference renderer** in Go: walks with only the operations the GSU has, draws, obeys the limits.
 10. **View check**: thousands of views per level; names places over a limit.
@@ -160,14 +165,15 @@ only writes the file this way. Looking for the extra part comes with sound and w
 |---|---|---|---|
 | Wall textures up to 64x64: 188, or 224 with animation, 4 KB each | 896 | Effects and speech | 1,024 |
 | Broken and switched looks, 16 | 64 | Weapons | 144 |
-| Objects placed in the maps, up to 32x32: 277, or 323 with animation | 208 | Music | 80 |
+| Objects placed in the maps, up to 32x32: 403 pictures in 41 textures | 176 | Music | 80 |
 | Enemies and boss | 320 | Scripts, object lists, text | 160 |
-| Level geometry | 352 | Screens and menus | 64 |
+| Level geometry (352.3 needed so far) | 384 | Screens and menus | 64 |
 | Engine and tables, both shapes | 160 | | |
 | **Free** | **48** | **Free** | **576** |
 
-The shared part is nearly full, and explosions, shots and debris are not counted yet. If it
-overflows, rarely used textures are replaced by similar ones.
+The shared part is nearly full, and explosions, shots and debris are not counted yet. With
+colour swaps and narrow walls counted, the real levels ask for more than 224 wall textures. The
+converter keeps those that are seen most and shows 101 others, on 0.9% of all wall, by a similar one.
 
 ## Pass conditions
 
@@ -201,8 +207,10 @@ Part B
 
 ## Risks
 
-- **The cost of 3D work is still a guess.** M4 measures it. If it is double, the worst level reaches
-  20 fps in 82% of views and 15 fps in 94%.
+- **The cost of 3D work is known only from a trial program.** A piece of wall costs 2,891 clocks from the
+  code cache and 9,848 from ROM. So M4 must cut the 3D code into stages of less than 512 bytes that each
+  handle many pieces. If it can only do that per piece, the worst level reaches 20 fps in 75% of views
+  and 15 fps in 86%.
 - **New drawing features may cost more than allowed.** Part A finds out before anything depends on it.
 - **The shared 2 MB is nearly full**, and enemies are only an allowance until they are converted.
 - **bsnes blocks every CPU read of ROM while the GSU draws**, also of the extra part. Snes9x does not,

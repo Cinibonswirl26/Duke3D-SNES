@@ -18,12 +18,15 @@ type shape struct {
 	stuck []mover          // movers that would break a piece; their rooms rise instead
 	empty []int            // rooms that have no area
 	lost  map[int]error    // rooms that cannot be cut into pieces
+
+	endless int // rooms that turn for ever; they stand still
 }
 
 // split cuts all rooms. Movers that would break a piece are left out.
 func split(m *mapv7.Map) *shape {
 	s := &shape{lost: map[int]error{}}
-	all := movers(m)
+	all, endless := movers(m)
+	s.endless = endless
 	slices.SortStableFunc(all, func(a, b mover) int { return cmp.Compare(a.with, b.with) })
 	for i := 0; i < len(all); { // what moves together works together or not at all
 		n := i

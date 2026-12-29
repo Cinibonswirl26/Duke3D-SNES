@@ -40,6 +40,7 @@ const (
 	effectTurn     = 0
 	effectPivot    = 1
 	effectHinge    = 11
+	effectBlast    = 13
 	effectSlide    = 15
 	effectStretch  = 20
 	effectStraight = 30
@@ -81,8 +82,9 @@ func rotation(px, py int64, by int) path {
 	}
 }
 
-// movers finds everything that moves walls.
-func movers(m *mapv7.Map) (out []mover) {
+// movers finds everything that moves walls, and counts the rooms that turn for ever: no fixed set of
+// convex pieces survives a whole turn.
+func movers(m *mapv7.Map) (out []mover, endless int) {
 	effects := map[int][]*mapv7.Sprite{}
 	pivots := map[int16]*mapv7.Sprite{}
 	speeds := map[int]int64{}
@@ -169,14 +171,15 @@ func movers(m *mapv7.Map) (out []mover) {
 			if p == nil || pivots[p.HiTag] == nil {
 				break
 			}
-			at, name, by := pivots[p.HiTag], "turning room", quarter(p.Pal != 0)
-			if tag == turningPlatform {
-				name = "turning platform"
+			if tag != turningPlatform {
+				endless++
+				break
 			}
-			add(name, all, rotation(int64(at.X), int64(at.Y), by))
+			at := pivots[p.HiTag]
+			add("turning platform", all, rotation(int64(at.X), int64(at.Y), quarter(p.Pal != 0)))
 		}
 	}
-	return out
+	return out, endless
 }
 
 // nearest returns the two walls that begin closest to an object.

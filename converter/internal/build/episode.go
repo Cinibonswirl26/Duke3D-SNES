@@ -17,8 +17,8 @@ import (
 // Budgets of the ROM; see the table in docs/m3-plan.md.
 const (
 	WallTextures   = 224 // 4 KB each; 16 more are kept for walls that change
-	ObjectTextures = 52
-	LevelBytes     = 352 << 10
+	ObjectTextures = 44
+	LevelBytes     = 384 << 10
 	FirstTexture   = 4 // bank; the final one comes with the linker
 )
 
