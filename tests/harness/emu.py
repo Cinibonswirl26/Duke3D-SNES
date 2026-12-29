@@ -11,6 +11,7 @@ import multiprocessing as mp
 import os
 import pathlib
 import random
+import reprlib
 
 import numpy as np
 
@@ -231,7 +232,7 @@ def parallel(jobs, timeout=300):
     out = []
     try:
         for fn, args, p, a in running:
-            what = f"{fn.__name__}{tuple(args)}"
+            what = fn.__name__ + reprlib.repr(tuple(args))      # short: an argument may be a whole ROM
             try:
                 if not a.poll(timeout):
                     raise TimeoutError(f"{what} took over {timeout} s")

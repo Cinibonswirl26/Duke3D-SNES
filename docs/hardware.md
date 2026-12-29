@@ -57,9 +57,9 @@ bsnes it cannot, so **the engine must not try**.
 
 | What | Clocks | Source |
 |---|---|---|
-| One field | 262 lines, 60.1 a second | nesdev, "Timing" |
+| One field | 262 lines. 60.1 fields a second, calculated from the clocks | nesdev, "Timing" |
 | One line | 1,364 clocks of 21.48 MHz. The CPU stands still for 40 of them | nesdev, "Timing" |
-| GSU clock, with bit 0 of CLSR (`$3039`) set | 21.4 MHz, so about 356,700 in a field | Book II, 2-7-1; `tests/emu/test_draw.py` |
+| GSU clock, with bit 0 of CLSR (`$3039`) set | 21.4 MHz. Our tests count with the emulator's 21.44 MHz, about 356,700 in a field | Book II, 2-7-1; `tests/emu/test_draw.py` |
 | DMA | 8 clocks a byte, so at most 165 bytes in a line | fullsnes; the measured uploads below agree |
 
 The CPU stops while DMA runs (nesdev, "DMA registers"). The GSU does not.
@@ -71,7 +71,7 @@ What our speed tests charge for GSU work, in GSU clocks:
 | Instruction byte from the code cache | 1 | Cycle table, and Book II, 2-6-9: a cached byte is read six times as fast as one from ROM or RAM |
 | Byte read from ROM, code or data | 5 | fullsnes, for data. **Not certain for code**: fullsnes has 3 with a question mark, and the cycle table 3 without naming the clock rate |
 | Byte written to Game Pak RAM | 5 | fullsnes: 10 for a word. The GSU goes on meanwhile and waits only if it needs the RAM again (Book II, 2-7-3) |
-| Byte read from Game Pak RAM | 5 | **Assumed.** Emulators charge nothing. Our test build adds 5 (`tests/harness/bsnes-jg-2.1.3.patch`), like a write |
+| Byte read from Game Pak RAM | 5 | The manual's tables of clocks give 3 to 5, depending on the instruction (Book II, 2-9-64, 2-9-66, 2-7-5). We charge the most. Emulators charge nothing; our test build adds the 5 (`tests/harness/bsnes-jg-2.1.3.patch`). **Not measured on a chip** |
 
 - A byte from ROM is fetched in the background as soon as R14 changes. Do other work before the `GETB`
   that picks it up, and it costs little or nothing. (Book II, 2-7-1)
@@ -180,9 +180,11 @@ once, with a copy of the scene that writes down the scanline before and after ea
 - The lines 285 and 258 are the latest ever seen in 3,600 fields, and `tests/emu/test_display.py` checks the
   limits 291 and 267.
 
-**Planned, not measured.** With 3D geometry (M4, `docs/plan.md`), a picture may take 2.5 fields in a
-typical view and 3.2 in a busy one. The forecast also allows 75,000 clocks a picture for collision, a fifth
-of a field. Then the GSU stands still for only a small part of the three fields, or not at all.
+**Planned, not measured.** The 3D geometry comes with M4. `docs/plan.md` sets its limits: 2.5 fields for a
+typical view, 3.2 for a busy one. The forecast in `docs/results.md`, which includes the upload and an
+allowance for collision, expects less for a typical view and more for the busiest ones. So in many
+pictures the GSU will stand still for part of the three fields, and in busy views not at all. No code may
+count on a pause.
 
 ### What follows from it
 

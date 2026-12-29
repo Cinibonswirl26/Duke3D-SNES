@@ -32,25 +32,26 @@ RATES = {20: 3, 15: 4}                  # pictures a second -> fields for each
 UPLOAD = dict(tall=0.35, wide=0.31)     # fields; measured, docs/results.md, M2
 MARGIN = 1.1                            # guessed
 
-TRIAL = "measured on a trial program"   # not the code that will be used: docs/results.md
+# The trial did one simple job after the other, from the code cache, on the emulated GSU. It is not the
+# code that will be used; see docs/results.md.
+TRIAL = "measured on a trial program"
+PARTS = "estimated from its parts"      # of the same trial
 GUESS = "guessed"
-# These came with the forecast in docs/results.md, which does not say how they were found.
-OPEN = "source not recorded"
 # what the walk counts (spec.Work): clocks for each, where they come from, what it is
 PRICES = {
     "walls": (2891, TRIAL, "piece of a side with a texture: projecting it, its edges, its texture position"),
-    "plains": (1950, OPEN, "piece of a side without a texture"),
-    "pieces": (315, OPEN, "convex piece entered"),
-    "sides": (112, OPEN, "side of a piece entered: is it seen?"),
-    "seen": (263, OPEN, "side in view"),
-    "openings": (146, OPEN, "room beyond an opening looked at"),
-    "slopes": (248, OPEN, "sloping plane of a room entered or looked at"),
+    "plains": (1950, PARTS, "piece of a side without a texture"),
+    "pieces": (315, TRIAL, "convex piece entered"),
+    "sides": (112, TRIAL, "side of a piece entered: is it seen?"),
+    "seen": (263, TRIAL, "side in view"),
+    "openings": (146, TRIAL, "room beyond an opening looked at"),
+    "slopes": (248, TRIAL, "sloping plane of a room entered or looked at"),
     "lines": (1360, GUESS, "command with sloping edges"),
     "fills": (1300, GUESS, "command for a sloping floor or ceiling"),
     "objects": (350, GUESS, "object looked at"),
     "things": (2500, GUESS, "object or see-through wall drawn"),
 }
-LOAD = 2700                             # OPEN: fill the code cache once
+LOAD = 2700                             # PARTS: fill the code cache, 32 blocks of 80 clocks, and get there
 VIEW = (25500, GUESS, "each view: the camera, the nearest opening each time")
 VIEW_LOADS = 6                          # GUESS: how often code is loaded for a view, whatever is in it
 COLLISION = 75000                       # GUESS: for each picture
@@ -111,7 +112,7 @@ def main():
     print("Clocks:")
     for name, (clocks, source, what) in dict(PRICES, view=VIEW).items():
         print(f"  {clocks:6,} {name:9} {source:28} {what}")
-    print(f"  {LOAD:6,} {'load':9} {OPEN:28} filling the code cache; {VIEW_LOADS} for each view ({GUESS})\n"
+    print(f"  {LOAD:6,} {'load':9} {PARTS:28} filling the code cache; {VIEW_LOADS} for each view ({GUESS})\n"
           f"  {COLLISION:6,} {'collision':9} {GUESS}\nDrawing is measured. {MARGIN - 1:.0%} on top of all GSU work is {GUESS}.")
     saved = {}
     for shape, (views, wrong, bus, clocks) in test_walk.run(a.grp, a.views, seed=a.seed).items():

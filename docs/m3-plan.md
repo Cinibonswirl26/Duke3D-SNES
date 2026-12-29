@@ -67,7 +67,7 @@ Part A has two stops. At each one I show the result before going on.
    | Wall column, average | 409 | 457 | 389 |
 
    I take one load: set-up matters more than columns. The forecast above uses it. The finished
-   code sets up a piece in 1,703 clocks, and a column takes 439.
+   code sets up a piece in 1,735 clocks, and a column takes 442 (tall: 1,707 and 439).
 
 **You get:** the measured costs and the forecast run again with them.
 

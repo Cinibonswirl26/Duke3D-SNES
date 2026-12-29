@@ -131,6 +131,8 @@ What the game's tags and effects do comes from public guides:
 [tags and effects](https://infosuite.duke4.net/index.php?page=references_tags) and
 [special pictures](http://infosuite.duke4.net/index.php?page=references_special_textures).
 
+- **Place.** A level is moved by whole units so that its middle lies at 0.
+- **Light** is (shade + 2) / 4, rounded down, 0 to 7.
 - **Rooms** are cut into convex pieces. Doors that are stored folded, with walls that lie on each other,
   start 1/64 of their way open or less, so that no piece is empty.
 - **Moving walls** must keep every piece convex at five moments of their way. If they do not, the
@@ -142,9 +144,21 @@ What the game's tags and effects do comes from public guides:
   above them looks like the nearest ordinary ceiling until then.
 - **Glass** (pictures 503, 510) and **force fields** (663) become see-through walls that can go. Fields stop
   everything, also where their bits do not say so. Field 230 stops everything and is never drawn.
-- **Textures** get sides of 1 to 64 texels. One that would show more than 2 texels per unit is halved, or
-  shows a part of its picture if the wall is short. A colour swap makes a texture of its own. At most
-  224 are kept. As long as there are more, the one that would be missed least is shown by the one most
-  like it: least seen, times how much the two differ.
+- **Walls of one room that lie on each other** are left out, and openings lead on through them.
+- **One-way walls** with a room behind them are solid and show the second picture.
+- **"Lower part looks as on the other side"** takes picture, shade, swap, shift, hanging and upside down
+  from the other wall, but repeat and mirroring from its own.
+- **See-through parts** hang from the lower of the two ceilings, or with bit 2 from the higher floor.
+- **Textures** get sides of 1 to 64 texels, and the transparent texels of a solid one the mean of the rest. All
+  parts of a side share one number of texels across, so pictures whose widths do not go together are stretched.
+  A wall shows at most 2 texels per unit. Across, a picture that would show more is halved. If the wall is
+  at most 8 units long, or the halved picture would be coarser than needed because it is only up to 2.5
+  texels per unit, the wall shows a part of the picture instead, at 2 texels per unit. Down, it is halved
+  above 2.5 texels per unit and squeezed to 2 below that; it never shows less than 1/8.
+- **Kept textures:** at most 224. A colour swap makes a texture of its own. As long as there are more, the one
+  that would be missed least is shown by the one most like it: least seen, times how much the two differ.
+- **Blasts** move the floor or the ceiling, whichever is nearer to the effect.
+- **Objects** use the shift down, their own plus the picture's, but not the shift across. One whose size is 0
+  or whose height is out of range is left out. One that stands a little behind a wall is moved into its room.
 - **Objects flat on a wall** show their picture without the outer 1/4 texel, because pictures share textures.
 - **Left out:** objects flat on the floor, and objects outside of all rooms.

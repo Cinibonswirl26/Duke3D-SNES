@@ -22,7 +22,7 @@ The GRP is about 7 times larger than the 6 MB ROM limit, and most of it must fit
 
 ## Architecture
 
-**Display.** The GSU draws plain bytes, column by column, into Game Pak RAM. DMA with VMAIN `$8C` rearranges them into Mode 7 pixels for free, avoiding slow `PLOT` columns. The status bar is Mode 1, switched mid-screen by HDMA. Two window shapes come from one engine:
+**Display.** The GSU draws plain bytes, column by column, into Game Pak RAM. DMA with VMAIN `$8C` rearranges them into Mode 7 pixels for free, avoiding slow `PLOT` columns. The status bar is Mode 1, switched mid-screen by interrupts. Two window shapes come from one engine:
 
 | Shape | On screen | Trade-off |
 |---|---|---|
@@ -69,7 +69,7 @@ tools/guard/         blocks GRPs, ROMs and extracted data from commits
 converter/cmd/slipway/, converter/internal/{grp,art,mapv7,palette,con,voc,midi,cells,pvs,bytecode,brr,seq,link,spec}/
 content/original/gen/   generators for all original art, maps, audio and scripts
 tests/{unit,fuzz,bench,golden,replays,harness}/
-docs/{hardware,formats,provenance,bus-schedule}.md
+docs/{hardware,formats,input-formats,provenance,results}.md
 ```
 Nothing exists yet to reuse. `converter/internal/spec` is a reference renderer in Go that the GSU output is checked against.
 
