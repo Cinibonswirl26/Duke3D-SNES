@@ -146,4 +146,5 @@ What the game's tags and effects do comes from public guides:
   shows a part of its picture if the wall is short. A colour swap makes a texture of its own. At most
   224 are kept. As long as there are more, the one that would be missed least is shown by the one most
   like it: least seen, times how much the two differ.
+- **Objects flat on a wall** show their picture without the outer 1/4 texel, because pictures share textures.
 - **Left out:** objects flat on the floor, and objects outside of all rooms.

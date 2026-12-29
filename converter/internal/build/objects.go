@@ -95,25 +95,26 @@ func (b *builder) objects() {
 	}
 }
 
-// flat makes the picture of an object that is flat on a wall.
+// flat makes the picture of an object that is flat on a wall. It leaves out 1/4 texel at each edge:
+// pictures share a texture, and rounding would sometimes show the one beside it.
 func (b *builder) flat(p *mapv7.Sprite, w, h, swap, half, tall int) *level.Flat {
 	// at most two texels per unit; tall ones may have 64 rows
 	most := pictures.ObjectSide
-	if tall/8 > 256 {
+	if tall/8 > 250 {
 		most = pictures.Side
 	}
 	w = max(1, shrink(w, clamp(densest*half/4, 1, pictures.ObjectSide)))
 	h = max(1, shrink(h, clamp(densest*tall/8, 1, most)))
 	r := b.store.Object(int(p.Pic), swap, w, h)
 	bank, slot := pictures.At(r.Place, b.first)
-	f := &level.Flat{Along: 16 * w, Across: 4 * r.Column}
+	f := &level.Flat{Along: 16*w - 8, Across: 4*r.Column + 1}
 	f.Part = level.Part{Texture: level.Texture{Bank: bank, Slot: slot}, Hangs: level.UpperEdge, Changing: level.None,
-		Scale: clamp(int(divide(int64(h)*8<<14, int64(tall))), 2048, 32767), Down: 4 * r.Row}
+		Scale: clamp(int(divide(int64(4*h-2)*2<<14, int64(tall))), 2048, 32767), Down: 4*r.Row + 1}
 	if p.Stat&mapv7.SpriteMirrored != 0 {
 		f.Along, f.Across = -f.Along, 4*(r.Column+w)-1
 	}
 	if p.Stat&mapv7.SpriteFlipped != 0 {
-		f.Flipped, f.Down = true, 4*(pictures.Side-r.Row-h)
+		f.Flipped, f.Down = true, 4*(pictures.Side-r.Row-h)+1
 	}
 	return f
 }

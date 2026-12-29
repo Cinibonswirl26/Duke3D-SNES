@@ -44,6 +44,7 @@ func views(t *testing.T, name string, l *level.Level, shape string, count int, b
 	off := make([]int, 6)
 	same, close, wrong := 0, 0, 0
 	var across, down, shades [4]int
+	flats, strange, compared, all := 0, 0, 0, 0
 	full, gaps, seen, twice, never, size, most, later, near := 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for seen < count {
 		cam, ok := camera(l, v, rnd)
@@ -69,8 +70,11 @@ func views(t *testing.T, name string, l *level.Level, shape string, count int, b
 		if w.LeftOut == 0 {
 			a, b, c := things(w, cam, rays)
 			same, close, wrong = same+a, close+b, wrong+c
+			a, b = beside(w, cam)
+			flats, strange = flats+a, strange+b
 		}
 		size, most, later = max(size, w.Size), max(most, w.Most), max(later, w.Later)
+		compared, all = max(compared, w.Compared), all+w.Compared
 		for i, n := range o {
 			off[i] += n
 		}
@@ -82,8 +86,8 @@ func views(t *testing.T, name string, l *level.Level, shape string, count int, b
 			}
 		}
 	}
-	t.Logf("%s: %d views, full %d, gaps %d, painted twice %d, never %d; list %d, openings %d, later %d; off by 0, 1, ...: labels %v, texels across %v, down %v, shades %v; too near %d; things %d, beside %d, wrong %d",
-		name, seen, full, gaps, twice, never, size, most, later, off, across, down, shades, near, same, close, wrong)
+	t.Logf("%s: %d views, full %d, gaps %d, painted twice %d, never %d; list %d, openings %d, later %d; off by 0, 1, ...: labels %v, texels across %v, down %v, shades %v; too near %d; things %d, beside %d, wrong %d; flat pictures %d, beside them %d; objects compared %d, at most %d a view",
+		name, seen, full, gaps, twice, never, size, most, later, off, across, down, shades, near, same, close, wrong, flats, strange, all, compared)
 	if gaps > 0 || twice > 0 || never > 0 {
 		t.Errorf("%s: %d gaps, %d pixels painted twice and %d never", name, gaps, twice, never)
 	}
@@ -98,7 +102,8 @@ func views(t *testing.T, name string, l *level.Level, shape string, count int, b
 		"texels across more than 1 off": {sum(across[2:]), sum(across[:]), 5_000},
 		"texels down more than 1 off":   {sum(down[2:]), sum(down[:]), 1_000_000},
 		"shades more than a step off":   {sum(shades[2:]), sum(shades[:]), 1_000_000},
-		"objects more than a pixel off": {wrong, same + close + wrong, 200},
+		"objects more than a pixel off": {wrong, same + close + wrong, 2_000},
+		"texels beside a flat picture":  {strange, flats, 500_000},
 	} {
 		if c.over*c.limit > c.of {
 			t.Errorf("%s: %s: %d of %d pixels", name, what, c.over, c.of)

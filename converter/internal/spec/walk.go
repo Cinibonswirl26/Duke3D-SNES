@@ -35,17 +35,18 @@ type Walker struct {
 	Phase  int      // of the water
 	Now    []uint16 // current words of the changing textures; if nil, the first ones
 
-	Picture *Picture
-	List    []Command
-	Size    int  // bytes of the list, with its end
-	Entered int  // pieces
-	Work    Work // what M4's code has to do for this view
-	Most    int  // openings that waited at the same time
-	Full    bool // a limit has ended the view early: the rest is filled with one colour
-	Gaps    int  // openings in which rounding left no side
-	LeftOut int  // things that a limit has left out
-	Later   int  // things that are drawn after the walls
-	Columns int  // their columns
+	Picture  *Picture
+	List     []Command
+	Size     int  // bytes of the list, with its end
+	Entered  int  // pieces
+	Work     Work // what M4's code has to do for this view
+	Most     int  // openings that waited at the same time
+	Full     bool // a limit has ended the view early: the rest is filled with one colour
+	Gaps     int  // openings in which rounding left no side
+	LeftOut  int  // things that a limit has left out
+	Compared int  // pairs of objects whose order was looked at
+	Later    int  // things that are drawn after the walls
+	Columns  int  // their columns
 	// LabelFor names what is drawn, for Picture.Labels.
 	LabelFor func(piece, side int, part Op) int32
 
@@ -77,7 +78,7 @@ type opening struct {
 func (w *Walker) Walk(p *Picture, cam Camera) {
 	w.Picture, w.cam = p, cam
 	w.List, w.Size, w.Entered, w.Work, w.Most = nil, 2, 0, Work{}, 0
-	w.Full, w.Gaps, w.LeftOut, w.Later, w.Columns = false, 0, 0, 0, 0
+	w.Full, w.Gaps, w.LeftOut, w.Later, w.Columns, w.Compared = false, 0, 0, 0, 0, 0
 	w.drawn = map[int]*[128]bool{}
 	w.sin, w.cos = Sine(cam.Angle), Cosine(cam.Angle)
 	p.Clear(cam.Horizon - 1)

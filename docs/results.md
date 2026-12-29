@@ -104,6 +104,12 @@ in `tests/emu/test_draw.py`, `tests/unit/test_portal.py` and `tests/unit/test_th
 - **Walls nearer than 16 units (tall) or 9 (wide)** are more than the numbers can express. They are
   drawn a little farther away and larger, with textures up to 5 texels off. Objects that face the
   viewer are left out when they are that near.
+- **Objects were also compared in 3,600 views of the six real levels**, 300 per level and shape. At
+  most 1 in 2,900 of a level's object pixels is more than a pixel off. None of 0.79 million pixels of
+  flat pictures shows a texel of the picture beside it. This found four mistakes: which of several
+  posters is in front, posters lost behind their wall by rounding, posters over a sloping floor, and
+  edges that showed another picture.
+- **Ordering objects** takes 8 comparisons per view on average, 438 in the worst of those views.
 - **Very steep floors are not proven.** Slopes were compared up to 0.4 (tall) and 0.8 (wide). Beyond
   that, a floor can be up to 6 shades too dark.
 

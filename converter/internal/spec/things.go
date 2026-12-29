@@ -58,7 +58,8 @@ type thing struct {
 	depth  int64 // of its middle
 	near   float // its scale, if it faces the viewer
 	line   line
-	behind bool // a flat one that is seen from behind
+	home   bool // one that faces the viewer stands in this piece
+	behind bool // a flat one is seen from behind
 	left   int64
 }
 
@@ -76,14 +77,18 @@ func (w *Walker) objects(p *level.Piece, room *level.Room, planes *[2]plane, o o
 		if t.line.x0 >= t.line.x1 {
 			continue
 		}
-		at := len(seen)
-		for at > 0 && w.nearer(&t, &seen[at-1]) {
-			at--
+		if t.Flat == nil {
+			t.home = true
+			for k := range p.Sides {
+				a, b := p.Sides[k].At, p.Sides[(k+1)%len(p.Sides)].At
+				t.home = t.home && outside(a, b, cells.Point{X: int64(t.X), Y: int64(t.Y)}) <= 0
+			}
 		}
-		seen = slices.Insert(seen, at, t)
+		seen = append(seen, t)
 	}
-	for i := range seen {
-		t := &seen[i]
+	for ; len(seen) > 0; seen = seen[1:] {
+		w.first(seen)
+		t := &seen[0]
 		// An object is in the list of every piece that it touches, but each column of it is drawn once.
 		done := w.drawn[t.number]
 		if done == nil {
@@ -115,21 +120,35 @@ func (w *Walker) objects(p *level.Piece, room *level.Room, planes *[2]plane, o o
 	}
 }
 
-// before returns the columns of an object that belong to a piece, among those of one of its sides: all
-// if the middle of the object is on the inner side of it, else those in which the object is nearer.
-// The others are for the piece behind that side, or a wall hides them.
+// before returns the columns of an object that belong to a piece, among those of one of its sides: those
+// in which the object is nearer. The others are for the piece behind that side, or a wall hides them.
+// But an object that faces the viewer is not cut by the walls of the piece that it stands in.
 func (w *Walker) before(t *thing, p *level.Piece, side int, l *line) (x0, x1 int) {
 	x0, x1 = max(t.line.x0, l.x0), min(t.line.x1, l.x1)
 	if x0 >= x1 {
 		return 0, 0
 	}
 	a, b := p.Sides[side].At, p.Sides[(side+1)%len(p.Sides)].At
-	x, y := 2*int64(t.X), 2*int64(t.Y) // twice the middle
-	if t.Flat != nil {
-		x, y = x+int64(t.DX), y+int64(t.DY)
-	}
-	if (b.X-a.X)*(y-2*a.Y)-(b.Y-a.Y)*(x-2*a.X) <= 0 {
-		return x0, x1
+	if t.Flat == nil {
+		if t.home {
+			return x0, x1
+		}
+	} else {
+		c, d := t.ends()
+		from, to := outside(a, b, c), outside(a, b, d)
+		if max(from, to) <= 0 {
+			return x0, x1
+		}
+		if t.behind {
+			c, d = d, c
+		}
+		// the whole side can also be behind the line through the object
+		if max(outside(d, c, a), outside(d, c, b)) <= 0 {
+			return x0, x1
+		}
+		if min(from, to) > 0 {
+			return 0, 0
+		}
 	}
 	nearer := func(c int) bool { return t.scale(c).at(16) > l.scale(c).at(16) }
 	first, last := nearer(x0), nearer(x1-1)
@@ -143,6 +162,13 @@ func (w *Walker) before(t *thing, p *level.Piece, side int, l *line) (x0, x1 int
 		return x0, at
 	}
 	return at, x1
+}
+
+// outside is above 0 if a point is to the left of the line from a to b by more than 0.18 to 0.25 units.
+// What lies on a wall may be a little behind it, because positions are rounded.
+func outside(a, b, p cells.Point) int64 {
+	dx, dy := b.X-a.X, b.Y-a.Y
+	return dx*(p.Y-a.Y) - dy*(p.X-a.X) - 2*max(dx, -dx, dy, -dy)
 }
 
 func (t *thing) scale(c int) float {
@@ -178,22 +204,69 @@ func (w *Walker) find(t *thing) bool {
 	return ok
 }
 
+// first puts an object first that no other one hides. Which of two is nearer says nothing about a third:
+// a poster on a long wall can be nearer than one that hides it. So all are compared with the one that is
+// first, and once more if it changed. Objects that hide each other in a ring end that after some rounds.
+func (w *Walker) first(seen []thing) {
+	for range seen {
+		changed := false
+		for i := 1; i < len(seen); i++ {
+			if w.nearer(&seen[i], &seen[0]) {
+				seen[0], seen[i] = seen[i], seen[0]
+				changed = true
+			}
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
 // nearer tells whether a hides b, not the other way round.
 func (w *Walker) nearer(a, b *thing) bool {
+	w.Compared++
 	switch {
+	case a.line.x0 >= b.line.x1 || b.line.x0 >= a.line.x1:
+		return false
 	case a.Flat != nil && b.Flat == nil:
 		return !a.behindOf(b)
 	case a.Flat == nil && b.Flat != nil:
 		return b.behindOf(a)
+	case a.Flat != nil:
+		one, two := a.hides(b), b.hides(a)
+		if one || two {
+			return !two
+		}
 	}
 	return a.depth < b.depth
+}
+
+// hides tells whether a flat object is on the viewer's side of the line through another one, or that one
+// is behind its own.
+func (flat *thing) hides(o *thing) bool {
+	a, b := flat.ends()
+	c, d := o.ends()
+	return min(o.towards(a), o.towards(b)) >= 0 || max(flat.towards(c), flat.towards(d)) <= 0
+}
+
+func (flat *thing) ends() (a, b cells.Point) {
+	a = cells.Point{X: int64(flat.X), Y: int64(flat.Y)}
+	return a, cells.Point{X: a.X + int64(flat.DX), Y: a.Y + int64(flat.DY)}
+}
+
+// towards tells how far a point is on the viewer's side of the line through a flat object.
+func (flat *thing) towards(p cells.Point) int64 {
+	d := (p.X-int64(flat.X))*int64(flat.DY) - (p.Y-int64(flat.Y))*int64(flat.DX)
+	if flat.behind {
+		return -d
+	}
+	return d
 }
 
 // behindOf tells whether a flat object is behind one that faces the viewer: that one stands on the
 // viewer's side of its line, or on it.
 func (flat *thing) behindOf(o *thing) bool {
-	d := int64(o.Y-flat.Y)*int64(flat.DX) - int64(o.X-flat.X)*int64(flat.DY)
-	return d == 0 || (d < 0) != flat.behind
+	return flat.towards(cells.Point{X: int64(o.X), Y: int64(o.Y)}) >= 0
 }
 
 // show puts some columns of an object into the list.
@@ -251,6 +324,24 @@ func (w *Walker) showFlat(t *thing, planes *[2]plane, light, x0, x1 int) {
 	lower := plane{height: int64(t.Low)<<8 - w.cam.Z, level: true}
 	near := closest(t.Flat.Part)
 	cuts := w.cuts(&l, near)
+	// A plane that slopes can cross the edge of the object, or a ceiling can go below its lower edge.
+	cross := func(p, edge *plane) {
+		if p.level && edge.level {
+			return
+		}
+		higher := func(c int) bool { return p.rowAt(&l, c) > edge.rowAt(&l, c) }
+		if first := higher(x0); first != higher(x1-1) {
+			cuts = append(cuts, w.where(&l, func(c int) bool { return higher(c) == first }))
+		}
+	}
+	if planes[0].class < 0 {
+		cross(&planes[0], &upper)
+		cross(&planes[0], &lower)
+	}
+	cross(&planes[1], &lower)
+	cross(&planes[1], &upper)
+	slices.Sort(cuts)
+	cuts = slices.Compact(cuts)
 	for i := range len(cuts) - 1 {
 		if !w.Picture.Open(cuts[i], cuts[i+1]) {
 			continue

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 
 	"slipway/internal/cells"
 	"slipway/internal/level"
@@ -486,15 +487,39 @@ func valid(v *View, horizon int, images []Image, list []Command) error {
 
 // meeting is an object or a see-through wall that a ray meets.
 type meeting struct {
-	label     int32
-	depth     float64
-	low, high float64
-	slack     float64 // how far behind a wall it can be and still show
-	partly    float64 // how far it can stick into a wall; one in between may show or not
+	label      int32
+	object     *level.Object // nil for a see-through wall
+	step       int           // the how manieth piece on the way of the ray it belongs to
+	depth      float64
+	low, high  float64
+	near, side float64 // of an object that faces the viewer: depth and place of its middle
+	left       bool    // a flat one is seen from its front
+}
+
+// before tells whether a hides b. Within a piece, an object that faces the viewer hides a flat one if its
+// middle is on the viewer's side of it, and all objects hide the see-through walls behind the piece.
+func (a *meeting) before(b *meeting) bool {
+	switch {
+	case a.step != b.step:
+		return a.step < b.step
+	case a.object == nil || b.object == nil:
+		return a.object != nil
+	case (a.object.Flat == nil) == (b.object.Flat == nil):
+		return a.depth < b.depth
+	case a.object.Flat != nil:
+		return !b.before(a)
+	}
+	f := b.object
+	d := (a.object.X-f.X)*f.DY - (a.object.Y-f.Y)*f.DX
+	return d == 0 || (d > 0) == b.left
 }
 
 // things draws the objects and see-through walls of a view, all of them opaque, and compares each
 // pixel with rays. It counts pixels that show the same, the same a pixel away, and another thing or none.
+//
+// An object belongs to the first piece of a ray's way in whose list it is and in which it lies. One that
+// faces the viewer lies in all of the piece that its middle is in: walls do not cut it there. Positions
+// are rounded, so a flat object may lie in a piece or not if it is less than 0.3 units from its edge.
 func things(w *Walker, cam Camera, rays []hit) (same, near, wrong int) {
 	v := w.View
 	solid := make([]byte, 0x8000)
@@ -505,67 +530,79 @@ func things(w *Walker, cam Camera, rays []hit) (same, near, wrong int) {
 	p.Things = make([]int32, v.W*v.H)
 	w.LabelFor = label
 	w.Walk(p, cam)
-	want := make([][2]int32, v.W*v.H) // without and with what is partly in a wall
+	slacks := []float64{0, .3, -.3}
+	want := make([][3]int32, v.W*v.H)
 	for c := range v.W {
-		var met []meeting
-		seen := map[int]bool{}
+		var met [3][]meeting
+		steps := map[int]int{}
 		e := exact{v: v, l: w.Level, cam: cam}
 		x0, y0 := float64(cam.X)/2048, float64(cam.Y)/2048
 		sin, cos := math.Sincos(float64(cam.Angle&^15) * 2 * math.Pi / 65536)
-		e.enter = func(piece int, dx, dy, from, to float64) {
+		e.enter = func(piece int, dx, dy, _, to float64) {
+			steps[piece] = len(steps)
 			for _, n := range w.Level.Pieces[piece].Objects {
-				if seen[n] {
-					continue
-				}
-				seen[n] = true
 				o := &w.Level.Objects[n]
-				m := meeting{label: int32(n + 1), low: float64(o.Low) / 8, high: float64(o.High) / 8, slack: 2.5}
+				m := meeting{label: int32(n + 1), object: o, step: steps[piece], low: float64(o.Low) / 8, high: float64(o.High) / 8}
 				x, y := float64(o.X)/8-x0, float64(o.Y)/8-y0
+				face, home := 1.0, false
 				if o.Flat == nil {
-					m.partly = float64(o.DX) / 8
 					m.depth = x*cos + y*sin
 					if across := (dx*sin-dy*cos)*m.depth - (x*sin - y*cos); m.depth < 16 || math.Abs(across) > float64(o.DX)/8 {
 						continue
 					}
+					home = w.Level.Pieces[piece].Contains(cells.Point{X: int64(o.X), Y: int64(o.Y)})
 				} else {
 					ex, ey := float64(o.DX)/8, float64(o.DY)/8
 					turn := dx*ey - dy*ex
-					m.depth = (x*ey - y*ex) / turn
+					m.depth, m.left = (x*ey-y*ex)/turn, turn < 0
 					at := (x*dy - y*dx) / turn
 					if turn == 0 || m.depth <= 0 || at < 0 || at > 1 || o.OneSided && turn > 0 {
 						continue
 					}
+					face = math.Abs(turn) / math.Hypot(ex, ey)
+					room := &w.Level.Rooms[w.Level.Pieces[piece].Room]
+					x, y := x0+dx*m.depth, y0+dy*m.depth
+					m.low = max(m.low, planeHeight(room, false, x, y))
+					if room.Flags&level.SkyCeiling == 0 {
+						m.high = min(m.high, planeHeight(room, true, x, y))
+					}
 				}
-				met = append(met, m)
+				for k, slack := range slacks {
+					known := slices.ContainsFunc(met[k], func(o meeting) bool { return o.label == m.label })
+					if !known && (home || m.depth <= to+slack/face) {
+						met[k] = append(met[k], m)
+					}
+				}
 			}
 		}
 		e.leave = func(piece, side int, x, y, depth, _ float64) {
 			if s := &w.Level.Pieces[piece].Sides[side]; s.Kind == level.Grate {
-				met = append(met, meeting{label(piece, side, Masked), depth, -1e9, 1e9, -1e-6, 0})
+				for k := range met {
+					met[k] = append(met[k], meeting{label: label(piece, side, Masked), step: steps[piece], depth: depth, low: -1e9, high: 1e9})
+				}
 			}
 		}
 		e.column(float64(c))
 		for i := range v.H {
 			h := &rays[i*v.W+c]
-			// the pixel's own depth, also on floors and ceilings
-			depth := h.z
-			up := float64(cam.Horizon-(i+1)) - .5
-			sky := w.Level.Rooms[w.Level.Pieces[h.piece].Room].Flags & (level.SkyCeiling | level.SkyFloor)
-			if h.part == Ceiling && sky&level.SkyCeiling == 0 || h.part == Floor && sky&level.SkyFloor == 0 {
-				depth = planeDepth(&e, h, up, c)
+			last, ok := steps[h.piece]
+			if !ok {
+				continue
 			}
-			for k := range 2 {
-				best := math.Inf(1)
-				for _, m := range met {
-					slack := m.slack
-					if k == 1 && m.partly > slack {
-						slack = m.partly
-					}
+			up := float64(cam.Horizon-(i+1)) - .5
+			for k := range met {
+				var best *meeting
+				for j := range met[k] {
+					m := &met[k][j]
 					at := float64(cam.Z)/2048 + up*m.depth/(float64(v.FocalY)/65536)
-					if m.depth < best && m.depth <= depth+slack && at > m.low && at < m.high {
-						best = m.depth
-						want[i*v.W+c][k] = m.label
+					// what a ray hits at the end of a piece is behind everything in it, but not behind its last side
+					shown := m.step < last || m.step == last && m.object != nil
+					if shown && at > m.low && at < m.high && (best == nil || m.before(best)) {
+						best = m
 					}
+				}
+				if best != nil {
+					want[i*v.W+c][k] = best.label
 				}
 			}
 		}
@@ -573,7 +610,7 @@ func things(w *Walker, cam Camera, rays []hit) (same, near, wrong int) {
 	for y := range v.H {
 		for x := range v.W {
 			got := p.Things[y*v.W+x]
-			if at := want[y*v.W+x]; got == at[0] || got == at[1] {
+			if at := want[y*v.W+x]; got == at[0] || got == at[1] || got == at[2] {
 				if got != 0 {
 					same++
 				}
@@ -582,8 +619,7 @@ func things(w *Walker, cam Camera, rays []hit) (same, near, wrong int) {
 			found := false
 			for yy := max(0, y-1); yy <= min(v.H-1, y+1); yy++ {
 				for xx := max(0, x-1); xx <= min(v.W-1, x+1); xx++ {
-					at := want[yy*v.W+xx]
-					found = found || at[0] == got || at[1] == got
+					found = found || slices.Contains(want[yy*v.W+xx][:], got)
 				}
 			}
 			if found {
@@ -596,13 +632,46 @@ func things(w *Walker, cam Camera, rays []hit) (same, near, wrong int) {
 	return same, near, wrong
 }
 
-// planeDepth is how far away a ray meets a floor or a ceiling.
-func planeDepth(e *exact, h *hit, up float64, c int) float64 {
-	r := &e.l.Rooms[e.l.Pieces[h.piece].Room]
-	z := float64(e.cam.Z) / 2048
-	rise := up / (float64(e.v.FocalY) / 65536)
-	x0, y0 := float64(e.cam.X)/2048, float64(e.cam.Y)/2048
-	at0 := planeHeight(r, h.part == Ceiling, x0, y0)
-	slope := (planeHeight(r, h.part == Ceiling, h.x, h.y) - at0) / h.z
-	return min(h.z, (at0-z)/(rise-slope))
+// beside counts the pixels of flat pictures, and those that show a texel beside the picture: several
+// pictures share a texture. The view must have been drawn by things, for the labels.
+func beside(w *Walker, cam Camera) (all, wrong int) {
+	v := w.View
+	labels := w.Picture.Things
+	var pictures [3]*Picture
+	for k, bank := range probes() {
+		p := NewPicture(v, func(int) []byte { return bank })
+		p.Clear(cam.Horizon - 1)
+		for i := range w.List {
+			p.Run(&w.List[i])
+		}
+		p.DrawLater()
+		pictures[k] = p
+	}
+	for i, l := range labels {
+		if l <= 0 || l >= 1<<11 || w.Level.Objects[l-1].Flat == nil {
+			continue
+		}
+		f, object := w.Level.Objects[l-1].Flat, &w.Level.Objects[l-1]
+		// nearer than the texture can be enlarged
+		if t := (thing{number: int(l - 1), Object: object}); w.find(&t) && t.line.scale(i%v.W).at(0) >= int64(MaxScale)<<closest(f.Part) {
+			continue
+		}
+		// texels of see-through textures are stored plus 1
+		a, b, c := int(pictures[0].Pixels[i])+1, int(pictures[1].Pixels[i])+1, int(pictures[2].Pixels[i])+1
+		column, row := a>>4<<2|c>>6, b>>4<<2|c>>4&3
+		left, wide := f.Across, f.Along/4 // 1/4 texel
+		if wide < 0 {
+			left, wide = left+wide, -wide
+		}
+		top := f.Down
+		tall := (object.High - object.Low) * f.Scale >> 15
+		if f.Flipped {
+			top = 256 - top - tall
+		}
+		all++
+		if column < left>>2 || column > (left+wide)>>2 || row < top>>2 || row > (top+tall)>>2 {
+			wrong++
+		}
+	}
+	return all, wrong
 }
