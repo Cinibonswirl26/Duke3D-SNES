@@ -26,25 +26,46 @@ const (
 func Opened(l *level.Level) *level.Level {
 	out := *l
 	out.Rooms = slices.Clone(l.Rooms)
-	next := make([]int, len(l.Rooms))
+	const unknown = 1 << 30
+	next := slices.Repeat([]int{unknown}, len(l.Rooms))
 	for _, p := range l.Pieces {
 		for _, s := range p.Sides {
 			if s.Next == level.None || l.Pieces[s.Next].Room == p.Room {
 				continue
 			}
 			o := &l.Rooms[l.Pieces[s.Next].Room]
-			if h := o.Ceiling; o.Ceiling > o.Floor && (next[p.Room] == 0 || h < next[p.Room]) {
-				next[p.Room] = h
+			if o.Ceiling > o.Floor {
+				next[p.Room] = min(next[p.Room], o.Ceiling)
 			}
 		}
 	}
 	for i := range out.Rooms {
 		r := &out.Rooms[i]
-		if r.Ceiling <= r.Floor && next[i] > r.Floor {
+		if r.Ceiling <= r.Floor && next[i] > r.Floor && next[i] != unknown {
 			r.Ceiling = next[i]
 		}
 	}
 	return &out
+}
+
+// Standing tells whether there is a place in a level where someone can stand.
+func Standing(l *level.Level) bool {
+	for _, p := range l.Pieces {
+		r := &l.Rooms[p.Room]
+		if r.Ceiling-r.Floor < low {
+			continue
+		}
+		some, all := false, true
+		for _, s := range p.Sides {
+			x, y := int(s.At.X), int(s.At.Y)
+			high := r.CeilingAt(x, y) - r.FloorAt(x, y)
+			some, all = some || high > low+1, all && high >= low // both heights are rounded
+		}
+		if some || all {
+			return true
+		}
+	}
+	return false
 }
 
 // Places picks places in a level where someone can stand, each as likely as any other of the same size.
@@ -76,7 +97,7 @@ func area(p *level.Piece) float64 {
 	return float64(twice)
 }
 
-// Next is a camera at such a place, looking level into any direction.
+// Next is a camera at such a place, looking level into any direction. There must be one: see Standing.
 func (p *Places) Next(v *spec.View) spec.Camera {
 	for {
 		i := sort.SearchFloat64s(p.sums, p.rnd.Float64()*p.sums[len(p.sums)-1])

@@ -80,14 +80,21 @@ func Convert(data []byte, names []string) (*Episode, error) {
 	}
 	shapes := make([]*shape, len(e.Maps))
 	var wait sync.WaitGroup
+	bugs := make([]any, len(e.Maps)) // a panic must reach the caller, who may turn it into a message
 	for i, m := range e.Maps {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
+			defer func() { bugs[i] = recover() }()
 			shapes[i] = split(m)
 		}()
 	}
 	wait.Wait()
+	for _, bug := range bugs {
+		if bug != nil {
+			panic(bug)
+		}
+	}
 	// Twice: at first the store takes note of what is needed, then everything has its place.
 	for range 2 {
 		e.Levels, e.Notes = nil, nil

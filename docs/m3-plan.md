@@ -168,7 +168,7 @@ only writes the file this way. Looking for the extra part comes with sound and w
 | Objects placed in the maps, up to 32x32: 403 pictures in 41 textures | 176 | Music | 80 |
 | Enemies and boss | 320 | Scripts, object lists, text | 160 |
 | Level geometry (352.3 needed so far) | 384 | Screens and menus | 64 |
-| Engine and tables, both shapes | 160 | | |
+| Engine and tables, both shapes, and the table of the objects' pictures (1.2) | 160 | | |
 | **Free** | **48** | **Free** | **576** |
 
 The shared part is nearly full, and explosions, shots and debris are not counted yet. With
