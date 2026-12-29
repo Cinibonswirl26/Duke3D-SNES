@@ -6,7 +6,14 @@ import "slipway/internal/mapv7"
 
 // Levels makes the six test levels.
 func Levels() []*mapv7.Map {
-	return []*mapv7.Map{Small()}
+	return []*mapv7.Map{
+		Small(),  // a first look when something is broken
+		Doors(),  // walls that move
+		Shapes(), // outlines, slopes, skies
+		Looks(),  // pictures, panes, rooms that are blown open, objects
+		Crowds(), // too much for one view, see Sights
+		Town(),   // as large as the largest real levels, see Largest
+	}
 }
 
 // Small is a level with a bit of everything that is simple: two rooms with a pillar, a grating

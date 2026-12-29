@@ -7,6 +7,7 @@ package made
 
 import (
 	"math"
+	"slices"
 
 	"slipway/internal/mapv7"
 )
@@ -20,6 +21,7 @@ type Room struct {
 	mapv7.Sector
 	Outlines [][]mapv7.Wall
 	number   int
+	origin   Point
 }
 
 // Maker makes a level.
@@ -27,6 +29,7 @@ type Maker struct {
 	Start   mapv7.Header
 	Rooms   []*Room
 	Objects []mapv7.Sprite
+	Origin  Point // added to every place that is given
 }
 
 // wallAt is a wall with a picture that shows its texels as large as those of an object of repeat 64.
@@ -36,7 +39,7 @@ func wallAt(p Point) mapv7.Wall {
 
 // Room adds a room. Heights grow downwards, 256 are as long as 16 along x or y.
 func (m *Maker) Room(ceiling, floor int32, outline ...Point) *Room {
-	r := &Room{number: len(m.Rooms)}
+	r := &Room{number: len(m.Rooms), origin: m.Origin}
 	r.CeilingZ, r.FloorZ, r.CeilingPic, r.FloorPic, r.Extra = ceiling, floor, Plaster, Tiles, -1
 	r.Hole(outline...)
 	m.Rooms = append(m.Rooms, r)
@@ -47,7 +50,7 @@ func (m *Maker) Room(ceiling, floor int32, outline ...Point) *Room {
 func (r *Room) Hole(outline ...Point) {
 	var walls []mapv7.Wall
 	for _, p := range outline {
-		walls = append(walls, wallAt(p))
+		walls = append(walls, wallAt(Point{p.X + r.origin.X, p.Y + r.origin.Y}))
 	}
 	r.Outlines = append(r.Outlines, walls)
 }
@@ -66,7 +69,7 @@ func (r *Room) Number() int { return r.number }
 
 // Object adds an object. Use the pointer before the next call.
 func (m *Maker) Object(r *Room, x, y, z int32, picture int16) *mapv7.Sprite {
-	m.Objects = append(m.Objects, mapv7.Sprite{X: x, Y: y, Z: z, Pic: picture, RepeatX: 64, RepeatY: 64,
+	m.Objects = append(m.Objects, mapv7.Sprite{X: x + m.Origin.X, Y: y + m.Origin.Y, Z: z, Pic: picture, RepeatX: 64, RepeatY: 64,
 		Sector: int16(r.number), Owner: -1, Extra: -1})
 	return &m.Objects[len(m.Objects)-1]
 }
@@ -88,6 +91,21 @@ func Reversed(outline []Point) []Point {
 		out[len(out)-1-i] = p
 	}
 	return out
+}
+
+// Regular is a polygon of n equal sides around a place. Its first corner lies at an angle of from,
+// in turns, and r away from the middle.
+func Regular(x, y int32, r float64, n int, from float64) (out []Point) {
+	for i := range n {
+		sin, cos := math.Sincos(2 * math.Pi * (from + float64(i)/float64(n)))
+		out = append(out, Point{x + int32(math.Round(r*cos)), y + int32(math.Round(r*sin))})
+	}
+	return out
+}
+
+// Begin says where the level starts: at a place in a room, 38 units above its floor.
+func (m *Maker) Begin(r *Room, x, y int32, angle int16) {
+	m.Start = mapv7.Header{X: x + m.Origin.X, Y: y + m.Origin.Y, Z: r.FloorZ - 38*256, Angle: angle, Sector: int16(r.number)}
 }
 
 // Map numbers everything and joins walls of two rooms, or of one, that lie on each other.
@@ -114,18 +132,26 @@ func (m *Maker) Map() *mapv7.Map {
 		s.Walls = int16(len(out.Walls)) - s.FirstWall
 		out.Sectors = append(out.Sectors, s)
 	}
-	for i := range out.Walls {
-		w := &out.Walls[i]
-		n := &out.Walls[w.Next]
-		a, b := Point{w.X, w.Y}, Point{n.X, n.Y}
-		if others := open[line{b, a}]; len(others) > 0 {
-			k := others[0]
-			open[line{b, a}] = others[1:]
-			w.OtherWall, w.OtherSector = int16(k), int16(owner[k])
-			out.Walls[k].OtherWall, out.Walls[k].OtherSector = int16(i), int16(owner[i])
-			continue
+	// Three walls lie on each other where a door is stored folded, so other rooms come first.
+	for _, same := range []bool{false, true} {
+		clear(open)
+		for i := range out.Walls {
+			w := &out.Walls[i]
+			if w.OtherWall >= 0 {
+				continue
+			}
+			n := &out.Walls[w.Next]
+			a, b := Point{w.X, w.Y}, Point{n.X, n.Y}
+			others := open[line{b, a}]
+			if at := slices.IndexFunc(others, func(k int) bool { return (owner[k] == owner[i]) == same }); at >= 0 {
+				k := others[at]
+				open[line{b, a}] = slices.Delete(others, at, at+1)
+				w.OtherWall, w.OtherSector = int16(k), int16(owner[k])
+				out.Walls[k].OtherWall, out.Walls[k].OtherSector = int16(i), int16(owner[i])
+				continue
+			}
+			open[line{a, b}] = append(open[line{a, b}], i)
 		}
-		open[line{a, b}] = append(open[line{a, b}], i)
 	}
 	return out
 }

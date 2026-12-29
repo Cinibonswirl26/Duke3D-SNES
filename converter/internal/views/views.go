@@ -55,13 +55,17 @@ func Standing(l *level.Level) bool {
 		if r.Ceiling-r.Floor < low {
 			continue
 		}
-		some, all := false, true
-		for _, s := range p.Sides {
-			x, y := int(s.At.X), int(s.At.Y)
-			high := r.CeilingAt(x, y) - r.FloorAt(x, y)
-			some, all = some || high > low+1, all && high >= low // both heights are rounded
+		// Next reads the heights at whole units, so up to one unit beside a corner, and both are rounded
+		need := low
+		for _, s := range []*level.Slope{r.CeilingSlope, r.FloorSlope} {
+			if s != nil {
+				need += 2 + (max(s.East, -s.East)+max(s.North, -s.North))>>12
+			}
 		}
-		if some || all {
+		if slices.ContainsFunc(p.Sides, func(s level.Side) bool {
+			x, y := int(s.At.X), int(s.At.Y)
+			return r.CeilingAt(x, y)-r.FloorAt(x, y) >= need
+		}) {
 			return true
 		}
 	}

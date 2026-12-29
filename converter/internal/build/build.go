@@ -320,6 +320,9 @@ func (b *builder) start() error {
 	for k := int64(1); k <= 16 && !inside(p); k *= 2 {
 		p = cells.Point{X: from.X + (middle.X-from.X)*k/16, Y: from.Y + (middle.Y-from.Y)*k/16}
 	}
+	if !b.out.Pieces[piece].Contains(p) {
+		p = from // the piece is so thin that rounding led out of it
+	}
 	r := &b.out.Rooms[b.out.Pieces[piece].Room]
 	low, high := r.FloorAt(int(p.X), int(p.Y))+1, r.CeilingAt(int(p.X), int(p.Y))-1
 	b.out.Start = level.Start{X: int(p.X), Y: int(p.Y), Z: clamp(b.frame.height(int64(h.Z)), low, max(low, high)),

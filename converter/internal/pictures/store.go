@@ -236,6 +236,10 @@ func (s *Store) replace(limit int) {
 	// What it costs to do without a texture, and which one then shows in its place. This changes only
 	// if that one goes, or if a texture gets more to show.
 	cost, stead := make([]int64, len(s.walls)), make([]int, len(s.walls))
+	area := make([]int64, len(s.walls)) // with that of the textures that it stands for
+	for i, w := range s.walls {
+		area[i] = w.area
+	}
 	look := func(i int) {
 		w := &s.walls[i]
 		cost[i] = -1
@@ -243,7 +247,7 @@ func (s *Store) replace(limit int) {
 			if j == i || v.as != j || v.key.SeeThrough != w.key.SeeThrough {
 				continue
 			}
-			if c := w.area * differ[i][j] / int64(len(w.frames)); cost[i] < 0 || c < cost[i] {
+			if c := area[i] * differ[i][j] / int64(len(w.frames)); cost[i] < 0 || c < cost[i] {
 				cost[i], stead[i] = c, j
 			}
 		}
@@ -270,7 +274,7 @@ func (s *Store) replace(limit int) {
 				s.walls[i].as = to
 			}
 		}
-		s.walls[to].area += s.walls[from].area
+		area[to] += area[from]
 		for i, w := range s.walls {
 			if w.as == i && (i == to || stead[i] == from) {
 				look(i)
@@ -287,11 +291,7 @@ func (s *Store) Replaced() (n int, thousandths int64) {
 			n++
 			shown += w.area
 		}
-	}
-	for i, w := range s.walls {
-		if w.as == i {
-			all += w.area
-		}
+		all += w.area
 	}
 	return n, shown * 1000 / max(all, 1)
 }

@@ -22,11 +22,15 @@ const (
 	Odd          = 26 // 48 x 96: no power of two
 	Animated     = 30 // 4 pictures, forwards
 	Swinging     = 34 // 3 pictures, back and forth
+	Backwards    = 39 // 3 pictures, backwards: 39, 38, 37
 	Crate        = 40 // objects
 	Lamp         = 41
 	Poster       = 42
 	Tiny         = 43 // 1 x 1
+	Shifted      = 44 // its middle is moved
+	Large        = 45 // 100 x 128
 	Glass        = 503
+	OtherGlass   = 510
 	Field        = 663 // a force field of 3 pictures
 	UnseenField  = 230
 	Patterns     = 1000
@@ -128,16 +132,20 @@ func pictures() map[int]*art.Tile {
 		Grating: draw(64, 64, bars(3, 0)), Cloud: draw(128, 128, pattern(4)), Tall: draw(32, 128, brick(5)),
 		Odd: draw(48, 96, brick(6)), Crate: draw(32, 32, brick(7)), Lamp: draw(32, 32, round(8, 200)),
 		Poster: draw(40, 24, pattern(9)), Tiny: draw(1, 1, pattern(10)),
-		Glass: draw(64, 64, bars(11, 2)), UnseenField: draw(64, 64, bars(12, 1)),
+		Shifted: draw(20, 48, round(12, 90)), Large: draw(100, 128, pattern(11)),
+		Glass: draw(64, 64, bars(11, 2)), OtherGlass: draw(32, 32, bars(14, 5)), UnseenField: draw(64, 64, bars(12, 1)),
 	}
+	out[Shifted].X, out[Shifted].Y = 3, -7
 	for i := range 4 {
 		out[Animated+i] = draw(64, 64, func(x, y int) int { return pattern(2)(x+4*i, y) })
 	}
 	out[Animated].Frames, out[Animated].Kind, out[Animated].Speed = 3, art.Forward, 4
 	for i := range 3 {
 		out[Swinging+i] = draw(32, 32, func(x, y int) int { return pattern(3)(x, y+4*i) })
+		out[Backwards-i] = draw(64, 32, func(x, y int) int { return pattern(5)(x+8*i, y) })
 		out[Field+i] = draw(64, 64, bars(13, i))
 	}
+	out[Backwards].Frames, out[Backwards].Kind, out[Backwards].Speed = 2, art.Backward, 6
 	out[Swinging].Frames, out[Swinging].Kind, out[Swinging].Speed = 2, art.BackAndForth, 5
 	out[Field].Frames, out[Field].Kind, out[Field].Speed = 2, art.Forward, 3
 	for i := range PatternCount {

@@ -86,6 +86,15 @@ emu: $(EMU_TESTS)
 test_go: $(B)/drawlists
 $(B)/drawlists: $(wildcard converter/internal/spec/*.go converter/internal/spec/drawlists/*.go)
 	cd converter && $(GO) build -o ../$@ ./internal/spec/drawlists
+# Levels made by rules, as the converter stores them, and views into any levels
+CONVERTER := $(filter-out %_test.go,$(wildcard converter/internal/*/*.go converter/internal/*/*/*.go))
+test_walk: $(B)/lists $(B)/made/index.json
+unit: $(B)/made/index.json
+$(B)/lists: $(CONVERTER)
+	cd converter && $(GO) build -o ../$@ ./internal/views/lists
+$(B)/made/index.json: $(CONVERTER)
+	mkdir -p $(@D)
+	cd converter && $(GO) run ./internal/made/files ../$(@D)
 go:
 	cd converter && $(GO) vet ./... && $(GO) test ./...
 test: unit go emu guard

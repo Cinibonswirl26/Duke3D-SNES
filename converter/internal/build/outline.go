@@ -66,9 +66,16 @@ func lay(m *mapv7.Map, movers []mover) *geometry {
 		}
 	}
 	for _, v := range movers {
+		// Two walls may begin a step apart and still at the same place in the frame. They stay together.
+		same := map[cells.Corner]*mapv7.Wall{}
 		for _, i := range g.joined(v.walls) {
+			w := &m.Walls[i]
+			if first, ok := same[g.corner[i]]; ok {
+				w = first
+			}
+			same[g.corner[i]] = w
 			for k := range cells.Poses {
-				x, y := v.moment(k, int64(m.Walls[i].X), int64(m.Walls[i].Y))
+				x, y := v.moment(k, int64(w.X), int64(w.Y))
 				g.corner[i][k] = g.frame.point(x, y)
 			}
 		}
@@ -110,6 +117,11 @@ func between(a, b, c cells.Corner) bool {
 	}
 	return true
 }
+
+// A room with more corners than this on its walls is not cut any further: its outline then has more
+// than cells.MaxEdges edges, so Split refuses it. Without a limit, walls that all lie on one line
+// need memory for the square of their number.
+const mostCuts = 4 * cells.MaxEdges
 
 // cut cuts every wall where a corner of the rooms on its two sides lies on it. Then it drops walls
 // that run out and straight back, and joins what lies on both sides of them.
@@ -154,12 +166,17 @@ func (g *geometry) cut() {
 		}
 	}
 	end := func(i int) cells.Corner { return g.corner[m.Walls[i].Next] }
+	cuts := make([]int, len(m.Sectors)) // corners on the walls of each room
+	tangled := func(room int) bool { return cuts[room] > mostCuts }
 	for changed := true; changed; {
 		changed = false
 		for _, i := range walls {
 			rooms := []int{g.owner[i]}
 			if g.other[i] != none {
 				rooms = append(rooms, g.owner[g.other[i]])
+			}
+			if slices.ContainsFunc(rooms, tangled) {
+				continue
 			}
 			for _, r := range rooms {
 				for _, c := range corners[r] {
@@ -174,6 +191,7 @@ func (g *geometry) cut() {
 							on[k] = map[int32]bool{}
 						}
 						on[k][c] = true
+						cuts[g.owner[k]]++
 						learn(g.owner[k], c)
 					}
 					changed = true
@@ -240,7 +258,10 @@ func (g *geometry) cut() {
 				edges = append(edges, g.segments[n].edge)
 			}
 		}
-		stay, gone := cells.Unfold(edges)
+		stay, gone := edges, [][2]int(nil)
+		if !tangled(r) {
+			stay, gone = cells.Unfold(edges)
+		}
 		for _, e := range stay {
 			g.of[r] = append(g.of[r], e.Wall)
 		}
