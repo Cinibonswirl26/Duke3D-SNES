@@ -129,8 +129,9 @@ all six converted ones. Of 6,000 random damages inside records it noticed every 
 
 ## M3, part B: the converter and the reference walk
 
-`make test` runs all tests of the project, in about 5 minutes on 4 cores. The levels made by rules (`converter/internal/made`) reach the
-largest values measured in the real ones, so nobody needs a game file for the tests.
+`make test` runs all tests of the project, in about 5 minutes on 4 cores. The levels made by rules
+(`converter/internal/made`) reach the largest values measured in the real ones, so nobody needs a game
+file for the tests.
 
 | | Result |
 |---|---|
@@ -143,6 +144,7 @@ largest values measured in the real ones, so nobody needs a game file for the te
 | Pictures drawn by the emulated GSU from the walk's lists that differ from the reference | 0 of 1,440 |
 | Crashes in 1,000,000 damaged inputs for each of the four readers, and 20,000 for the whole converter | 0 |
 | Real levels that fit the format and the ROM table | 6 of 6 |
+| Systems on which GitHub builds the converter, tests it and gets the same bytes from the made levels | Linux on x86-64 and ARM, Windows, macOS |
 
 - **Flat pictures:** none of 0.79 million pixels shows a texel of the picture beside it. In a run with 1,000
   views per level and shape, 28 of 2.5 million did, each at the edge of its picture and 1 texel out.
@@ -151,7 +153,7 @@ largest values measured in the real ones, so nobody needs a game file for the te
 - **At a limit** the walk stops and fills what is open. That happened in 13 of the 3,600 real views.
 - **Doors and other movers:** 32 work in the real levels. 40 would break a piece, so their floor or ceiling
   moves instead: 20 of 23 swinging doors, all 12 turning platforms, all 4 trains, 2 of 10 stretching rooms and
-  2 of 15 sliding doors. The 8 halves of parting doors work.
+  2 of 15 sliding doors. The 8 halves of parting doors work. `slipway stats` names the rooms.
 - **What tests cannot see:** separate agents changed the walk in 218 single places that alter a result, and the
   tests noticed 195. Then the tests were tightened, and now they notice 12 more. In the converter 43 of 50
   were noticed, and 2 more since. What still slips through is mostly rounding.

@@ -1,6 +1,7 @@
 # M3 plan: read the player's levels
 
-Status: **approved**, being built. Results are in `docs/results.md`.
+Status: **done**. Every pass condition is met but one: a few edges are more than 1 pixel off, 331 of 46 million
+wall and plane pixels in the real levels. The results are in `docs/results.md`.
 
 M3 makes the converter that turns level and texture data from a player's own GRP into data the
 engine can draw. It also makes the exact software model that the 3D code of M4 is checked against.
@@ -132,8 +133,8 @@ M5 decides the details.
 7. **Level builder**, integers only: halve the corner coordinates (272 of 8,088 are odd and move by one unit),
    unfold doors, split into convex pieces, mark everything that can change. Rooms whose walls move
    are checked at five moments of the movement, and at three more between each two of them if they turn;
-   where a piece stops being convex, the door rises instead and the converter says so. Rooms that turn for ever stand still. Glass and force
-   fields can go. Rooms that are blown open start shut. Starting heights that lifts take from their
+   where a piece stops being convex, the door rises instead and the converter says so. Rooms that turn for
+   ever stand still. Glass and force fields can go. Rooms that are blown open start shut. Starting heights that lifts take from their
    effects are the business of the game code in M5.
 8. **Texture and object converter** to the engine's format.
 9. **Reference renderer** in Go: walks with only the operations the GSU has, draws, obeys the limits.

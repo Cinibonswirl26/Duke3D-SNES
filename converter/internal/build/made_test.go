@@ -266,6 +266,14 @@ func TestMadeDoors(t *testing.T) {
 	if !maps.Equal(c.Moves, made.DoorMoves) || !maps.Equal(c.Stuck, made.DoorsStuck) || c.Endless != made.DoorsEndless {
 		t.Errorf("%v move, %v are stuck, %d turn for ever, not %v, %v, %d", c.Moves, c.Stuck, c.Endless, made.DoorMoves, made.DoorsStuck, made.DoorsEndless)
 	}
+	var tags []int16
+	for _, room := range c.StuckRooms {
+		tags = append(tags, c.Sectors[room].LoTag&0x7FFF)
+	}
+	slices.Sort(tags)
+	if want := []int16{swingingDoor, slidingDoor, turningPlatform, straightTrain}; !slices.Equal(tags, want) {
+		t.Errorf("the rooms of what is stuck have the tags %v, not %v", tags, want)
+	}
 	g := c.shape.geometry
 	place := func(p cells.Point) made.Point {
 		return made.Point{X: int32(2*p.X + g.frame.x), Y: int32(g.frame.y - 2*p.Y)}

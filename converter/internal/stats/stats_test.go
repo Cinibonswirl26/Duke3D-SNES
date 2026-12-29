@@ -109,7 +109,8 @@ func TestScattered(t *testing.T) {
 func TestPrint(t *testing.T) {
 	r := Report{Walls: 230, Objects: 1, Pictures: 3, Replaced: 101, ReplacedPart: 9, Geometry: 385 << 10, Table: 1025,
 		Levels: []Level{
-			{Name: "E1L1", Notes: &build.Notes{Moves: map[string]int{"train": 2}, Stuck: map[string]int{"train": 11, "parting door": 1}},
+			{Name: "E1L1", Notes: &build.Notes{Moves: map[string]int{"train": 2}, Stuck: map[string]int{"train": 11, "parting door": 1},
+				StuckRooms: []int{0, 7, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110}},
 				Size: level.Size{Rooms: 1, Planes: 1024, Slopes: 1024, Pieces: 3 << 10, Sides: 4 << 10, Looks: 5 << 10,
 					Objects: 6 << 10, Lists: 7 << 10, Corners: 8 << 10, Changing: 9 << 10}},
 			{Name: "E1L2", Notes: &build.Notes{Moves: map[string]int{"swinging door": 4}}},
@@ -133,6 +134,9 @@ func TestPrint(t *testing.T) {
 		"Swinging door                     0,0   4,0   4,0",
 		"Train                            2,11   0,0  2,11",
 		"All                              2,12   4,0  6,12",
+		"Where one is stuck, the ceiling or floor moves instead. Halves of a door count.",
+		"E1L1, stuck in the rooms 0, 7, 101, 102, 103, 104, 105, 106, 107, 108, 109,",
+		"      110",
 		"Textures of walls: 230 kept, with all pictures of animations. 101 more are shown",
 		"by a similar one, on 0.9% of all wall.",
 		"Textures of objects: 1, with 3 pictures.",

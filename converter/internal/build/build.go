@@ -15,6 +15,7 @@ import (
 // Notes counts what the converter had to change or leave out.
 type Notes struct {
 	Moves, Stuck map[string]int // things that move walls, by kind; the stuck ones do not move them
+	StuckRooms   []int          // the rooms of the stuck ones, in order
 	Empty, Lost  int            // rooms without area, and rooms that could not be cut
 	Outside      int            // objects that are in no room
 	OnFloor      int            // objects that lie flat on the floor
@@ -55,6 +56,11 @@ func build(m *mapv7.Map, s *shape, store *pictures.Store, first int) (*level.Lev
 	b := &builder{shape: s, store: store, first: first, out: &level.Level{}, changes: map[change]int{},
 		rises: rising(m), pieces: make([][]int, len(m.Sectors)), numbers: map[cells.Corner]int{}}
 	b.note.Moves, b.note.Stuck = count(b.moves), count(b.stuck)
+	for _, v := range b.stuck {
+		b.note.StuckRooms = append(b.note.StuckRooms, v.room)
+	}
+	slices.Sort(b.note.StuckRooms)
+	b.note.StuckRooms = slices.Compact(b.note.StuckRooms) // both halves of a door are in one
 	b.note.Endless = b.endless
 	b.note.Fences = b.fences()
 	b.note.Empty, b.note.Lost = len(b.empty), len(b.lost)

@@ -130,6 +130,24 @@ func (r *Report) printMovers(out io.Writer) {
 		return n
 	})
 	fmt.Fprintln(out, "Where one is stuck, the ceiling or floor moves instead. Halves of a door count.")
+	for _, l := range r.Levels {
+		if len(l.Notes.StuckRooms) == 0 {
+			continue
+		}
+		line := l.Name + ", stuck in the rooms"
+		for i, room := range l.Notes.StuckRooms {
+			if i > 0 {
+				line += ","
+			}
+			next := fmt.Sprintf(" %d", room)
+			if len(line)+len(next) >= 79 {
+				fmt.Fprintln(out, line)
+				line = "     "
+			}
+			line += next
+		}
+		fmt.Fprintln(out, line)
+	}
 }
 
 // Sizes in the ROM table of docs/m3-plan.md that the converter does not know yet, in KB.

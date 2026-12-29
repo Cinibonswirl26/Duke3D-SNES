@@ -28,16 +28,16 @@ to know about the console before changing the engine. `docs/formats.md` describe
 
 ## Numbers about your own game file
 
-Needs Go 1.24 or newer and nothing else. It builds for Windows, macOS and Linux; so far it has run on
-Linux only.
+Needs Go 1.24 or newer and nothing else. Its tests pass on Windows, macOS and Linux. With a real game file
+it has run on Linux only.
 
     cd converter
     go build ./cmd/slipway
     ./slipway stats /path/to/DUKE3D.GRP
 
 On Windows the last line starts with `.\slipway.exe`. The program prints how large the levels get in the
-engine, what is changed or left out, and how many views go over a limit. It prints only numbers and
-writes no file. `./slipway help` lists the options.
+engine, what is changed or left out, which doors do not open as in the original, and how many views go
+over a limit. It prints only numbers and writes no file. `./slipway help` lists the options.
 
 ## Building the test ROMs
 
