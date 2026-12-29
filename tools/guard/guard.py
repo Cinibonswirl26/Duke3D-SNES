@@ -15,6 +15,7 @@ import gzip
 import hashlib
 import io
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -26,6 +27,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 # Binary files are refused unless listed here with the generator that rebuilds them.
 ALLOWED_BINARY = {}
 MAX_DEPTH = 3
+GO_INPUT = b"go test fuzz v1\n"          # a test input that Go has saved, as text
+GO_ESCAPES = dict(zip(b"abfnrtv\\'\"", b"\a\b\f\n\r\t\v\\'\""))
 CHUNK = 256
 GPL_SOURCE_DIRS = ("engine/", "tools/", "converter/", "tests/", "content/")
 SOURCE_SUFFIXES = (".s", ".gsu", ".spc", ".inc", ".py", ".go", ".cpp", ".sh")
@@ -103,8 +106,22 @@ def is_binary(b):
         return True
 
 
+def go_string(b):
+    """The bytes that a Go string literal stands for, without its quotes."""
+    def one(m):
+        code = m[1]
+        if code[:1] in b"xuU":
+            v = int(code[1:], 16)
+            return bytes([v]) if code[:1] == b"x" else chr(v).encode("utf-8", "replace")
+        return bytes([int(code, 8) & 255]) if code[:1].isdigit() else bytes([GO_ESCAPES[code[0]]])
+    return re.sub(rb"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U00[01][0-9a-fA-F]{5}|[0-7]{3}|[abfnrtv\\'\"])", one, b)
+
+
 def members(b):
     """Files inside an archive, so that wrapping something does not hide it."""
+    if b.startswith(GO_INPUT):
+        strings = re.findall(rb'"((?:[^"\\\n]|\\.)*)"|`([^`]*)`', b)
+        return [(f"(input {i})", raw or go_string(quoted)) for i, (quoted, raw) in enumerate(strings)]
     try:
         if b[:2] == b"PK":
             with zipfile.ZipFile(io.BytesIO(b)) as z:

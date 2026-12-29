@@ -37,6 +37,11 @@ def make_art():
     return struct.pack("<4i", 1, 0, 0, 1) + struct.pack("<2h2h2i", 8, 4, 8, 2, 0, 0) + noise(72)
 
 
+def go_input(data):
+    text = "".join(chr(c) if 32 <= c < 127 and c not in b'\\"' else f"\\x{c:02x}" for c in data)
+    return f'go test fuzz v1\n[]byte("{text}")\n'.encode()
+
+
 def zipped(name, data):
     f = io.BytesIO()
     with zipfile.ZipFile(f, "w") as z:
@@ -67,6 +72,8 @@ SAMPLES = {
     "grp in a zip": zipped("readme.txt", make_grp([("A", b"x")])),
     "map in a zip in a gzip": gzip.compress(zipped("a.txt", make_map())),
     "broken zip": b"PK\x03\x04" + noise(50),
+    "grp in a test input of Go": go_input(make_grp([("A", b"x")])),
+    "map in a test input of Go": go_input(make_map()),
     "unknown binary": noise(300),
     "script": b"definequote 1 X\ndefinelevelname 0 0 A\ndefinesound 1 a.voc\ngamestartup 1\nenda\n",
 }
@@ -83,6 +90,10 @@ class Guard(unittest.TestCase):
         self.assertFalse(guard.check("engine/cpu/x.s", b"; SPDX-License-Identifier: GPL-2.0-or-later\n"))
         self.assertTrue(guard.check("engine/cpu/x.s", b"; SPDX-License-Identifier: GPL-2.0-or-later\n"
                                                       b"; see BUILDLIC.TXT\n"))
+
+    def test_strings_of_go(self):
+        self.assertEqual(guard.go_string(rb'a\x41\n\"\\\u00e9\101'), 'aA\n"\\\u00e9A'.encode())
+        self.assertEqual(guard.members(go_input(bytes(range(256))))[0][1], bytes(range(256)))
 
     def test_user_grp_content_in_any_wrapping(self):
         tile = noise(4000)

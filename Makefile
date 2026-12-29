@@ -3,9 +3,10 @@ B := build
 PY := python3
 CA := ca65 --cpu 65816 -g -I engine/include
 CFG := engine/cfg/engine.cfg
+GO := $(or $(shell command -v go),/usr/local/go/bin/go)
 CORE := $(B)/engine/boot.o $(B)/engine/gsu.o
 
-.PHONY: all rom test unit emu emulators guard clean
+.PHONY: all rom test unit emu go emulators guard clean
 .SECONDARY:
 all: rom
 rom: $(B)/optest.sfc $(B)/trespass.sfc $(B)/display.sfc $(B)/scene.sfc
@@ -82,7 +83,12 @@ EMU_TESTS := $(basename $(notdir $(wildcard tests/emu/test_*.py)))
 $(EMU_TESTS): rom
 	$(PY) tests/emu/$@.py
 emu: $(EMU_TESTS)
-test: unit emu guard
+test_go: $(B)/drawlists
+$(B)/drawlists: $(wildcard converter/internal/spec/*.go converter/internal/spec/drawlists/*.go)
+	cd converter && $(GO) build -o ../$@ ./internal/spec/drawlists
+go:
+	cd converter && $(GO) vet ./... && $(GO) test ./...
+test: unit go emu guard
 guard:
 	$(PY) tools/guard/guard.py
 
