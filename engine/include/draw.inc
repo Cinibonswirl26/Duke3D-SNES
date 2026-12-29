@@ -33,6 +33,9 @@
 ;              Puts off what follows: do_sprite, or do_window and a piece. The piece may
 ;              use columns x0 to x0+n-1 and is drawn inside what is open there now. If it
 ;              fills the rows R_OPEN, it must go up to the last of these columns.
+;              It stands before the first command of a piece or after the last one, never
+;              inside of a piece, and what it puts off holds no other do_later. What stands
+;              first in the list is drawn last, in front of the others.
 ;   do_next    ends such a part and the whole list: draws the part put off last, and
 ;              stops when none is left
 ;   do_window  makes the rows that were open at do_later the open window again
