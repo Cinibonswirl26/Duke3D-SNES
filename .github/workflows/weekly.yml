@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Once a week, every reader of files gets 1,000,000 damaged inputs and must not crash. The converter as
+# a whole gets 1 for every 50 of them (converter/internal/build/damage_test.go), as each takes much
+# longer. On every change it is 20,000 and 400.
+name: weekly
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  damage:
+    name: 1,000,000 damaged inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SLIPWAY_DAMAGE: 1000000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: "1.24"
+          cache-dependency-path: converter/go.mod
+      - working-directory: converter
+        run: go test -v -timeout 80m -run Damage ./...
