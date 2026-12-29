@@ -74,7 +74,7 @@ func TestFlatObjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, shape := range []string{"tall", "wide"} {
-			views(t, name+" "+shape, e.Levels[0], shape, 400, usual.with(labels, 1_000_000))
+			views(t, name+" "+shape, e.Levels[0], shape, 400, usual.with(labels, 1_000_000, 0, 0))
 		}
 	}
 }

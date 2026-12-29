@@ -266,7 +266,8 @@ A part of a look (6 bytes; hangs from 6, the object's upper edge), then texels a
 mirrored), texel position across at its left end (u8), 0 (u8). The texture is stored as see-through.
 The picture may be a part of a 64x64 texture. Then a writer leaves out 1/4 texel at each edge, or
 rounding shows a line of what is beside it: 40 texels are 632 along, not 640, from the texel position 1 on.
-Even so, rounding can very rarely show one texel of what is beside it, at the edge of the picture only.
+Even so, rounding can very rarely show what is beside it, at the edge of the picture only: one texel, or, where
+the picture is seen so small that a pixel covers more than one, the texels of one pixel.
 
 ## Object lists
 
@@ -282,15 +283,17 @@ of that piece's room.
 
 An object that is partly in a wall is drawn in front of it if its middle is on the room's side of the
 wall. A flat object is cut at the floor and at the ceiling of the room in which it is drawn, but not at a
-sky. One that faces the viewer is not cut. Nor is it hidden by a nearer part of the floor or the ceiling of
-its room that belongs to another piece: it is drawn whole. A flat object still shows if it hangs up to
+sky. One that faces the viewer is not cut. Nor is it hidden by a nearer part of the floor or the ceiling
+that goes on into its room, from another piece or from another room: the engine paints such a floor or
+ceiling only where it ends, so the object is drawn whole. A flat object still shows if it hangs up to
 about 0.2 units behind its wall.
 
 What is in the way of what, within a piece, goes by the lines of the objects as seen from above. Of two
 flat ones, that is in front which lies on the viewer's side of the other's line, or has the other one
 behind its own. One that faces the viewer is in front of a flat one if its middle is on the viewer's side
 of that line. For all others the nearer middle counts. Two flat objects that cross each other, or overlap
-at the same distance from their wall, have no right order.
+at the same distance from their wall, have no right order. Nor have two that face the viewer from the same
+distance, or three or more of which each hides the next and the last one the first.
 
 ## Pictures, 8 bytes each
 

@@ -64,6 +64,9 @@ No test needs a commercial game. The levels in them are made by rules (`converte
 With `SLIPWAY_GRP`, more tests run on your own file. They print counts only and store nothing.
 Without it they skip themselves.
 
+The places from which the tests look are random but always the same. `SLIPWAY_SEED=2` and other numbers give
+other places. Anyone who changes how the view is made should try at least 10.
+
 If you change what the converter makes, `TestSameBytes` fails. If the change was meant, store the new
 hashes: `go test ./internal/made -run SameBytes -update`, in `converter/`.
 

@@ -135,23 +135,27 @@ file for the tests.
 
 | | Result |
 |---|---|
-| Views of made levels and rooms in which every pixel was compared with its ray | 7,400 |
-| ... of the six real levels, 300 per level and shape | 3,600 |
+| Views of made levels and rooms in which every pixel was compared with its ray, 77 sets of random places | 570,000 |
+| ... of the six real levels, 300 per level and shape in each set | 277,200 |
 | Gaps, pixels painted twice or never, in all of these | 0 |
-| Wall and plane pixels more than 1 pixel off, real levels | 331 of 46 million, worst level 1 in 26,000 |
-| Object pixels more than 1 pixel off, real levels | 375 of 3.6 million, worst level 1 in 2,800 |
-| Wall texels more than half a texel off, or shades more than 0.1 step; without walls that are too near and the rows at texture repeats | 0 of 34 million |
+| Wall and plane pixels more than 1 pixel off, real levels | 5,755 of 3.5 billion, worst set of one level 1 in 22,000 |
+| Object pixels more than 1 pixel off, real levels | 8,544 of 280 million, worst set of one level 1 in 2,600 |
+| Wall texels more than 1 texel off, or shades more than 0.1 step; without walls that are too near and the rows at texture repeats | 0 of 2.7 billion |
 | Pictures drawn by the emulated GSU from the walk's lists that differ from the reference | 0 of 1,440 |
 | Crashes in 1,000,000 damaged inputs for each of the four readers, and 20,000 for the whole converter | 0 |
 | Real levels that fit the format and the ROM table | 6 of 6 |
 | Colours of the six levels, textures and light together: error, and how much darker than the original | 2.4 of 63, 5% |
 | Systems on which GitHub builds the converter, tests it and gets the same bytes from the made levels | Linux on x86-64 and ARM, Windows, macOS |
 
-- **Flat pictures:** none of 0.79 million pixels shows a texel of the picture beside it. In a run with 1,000
-  views per level and shape, 28 of 2.5 million did, each at the edge of its picture and 1 texel out.
+- **The first version of this table was measured in one set of random places, and the tests passed only
+  there.** With other places 11 checks failed. Nearly all of it was the check, not the picture: it did not know
+  that an object can show through a floor that goes on, counted edges at the border of the picture as wrong,
+  and demanded an order of objects that have none. One fault was real: a wall shorter than 1 unit, seen end
+  on, was up to 19% too high or too low, in a single column. It is fixed. `SLIPWAY_SEED` now picks other places.
+- **Flat pictures:** 103 of 58 million pixels show what is beside the picture in its texture, each at the edge.
 - **Rooms whose floor and ceiling meet:** in a room made for this test, 1 in 31 pixels shows the ceiling where
   the floor should be, in front of the line where they meet.
-- **At a limit** the walk stops and fills what is open. That happened in 13 of the 3,600 real views.
+- **At a limit** the walk stops and fills what is open. That happened in 1 of 200 real views.
 - **Doors and other movers:** 32 work in the real levels. 40 would break a piece, so their floor or ceiling
   moves instead: 20 of 23 swinging doors, all 12 turning platforms, all 4 trains, 2 of 10 stretching rooms and
   2 of 15 sliding doors. The 8 halves of parting doors work. `slipway stats` names the rooms.

@@ -30,9 +30,10 @@ func madeLevels(t *testing.T) ([]*level.Level, []*mapv7.Map) {
 func TestMadeViews(t *testing.T) {
 	levels, maps := madeLevels(t)
 	for n, l := range levels {
-		limits := usual.with(labels, 1_000_000).with(things, 6_000)
-		if n == crowds(t, maps) { // where a whole row lies at the height of the eye
-			limits = limits.with(labels, 20_000)
+		limits := usual.with(labels, 100_000, 0, 100)
+		if n == crowds(t, maps) {
+			// A whole row can lie at the height of the eye there, and a pillar that no ray meets can fill a column.
+			limits = limits.with(labels, 10_000, 0, 100).with(walls+texelsDown, 10_000, 3, 0)
 		}
 		for _, shape := range []string{"tall", "wide"} {
 			views(t, fmt.Sprintf("made level %d %s", n+1, shape), l, shape, 200, limits)

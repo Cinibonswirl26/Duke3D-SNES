@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 
 	"slipway/internal/cells"
 	"slipway/internal/level"
@@ -38,7 +39,7 @@ type step struct {
 	piece, side int     // the side by which it leaves
 	x, y        float64 // where it leaves
 	from, to    float64 // depth
-	open        int     // steps with the same number are one room, with only cuts between them
+	on          [2]int  // steps with the same number have one ceiling, or one floor, that goes on between them
 }
 
 func newExact(v *View, l *level.Level, cam Camera) *exact {
@@ -89,7 +90,7 @@ func (e *exact) column(c float64) (rows []hit, way []step) {
 	dx, dy := e.ahead(c)
 	rows = make([]hit, e.v.H)
 	left := len(rows)
-	piece, from, open := e.piece, 0.0, 0
+	piece, from, on := e.piece, 0.0, [2]int{}
 	for {
 		if len(way) > 5000 {
 			panic("a ray does not end")
@@ -132,15 +133,39 @@ func (e *exact) column(c float64) (rows []hit, way []step) {
 				}
 			}
 		}
-		way = append(way, step{piece, best, x, y, from, depth, open})
+		way = append(way, step{piece, best, x, y, from, depth, on})
 		if s.Next == level.None || left == 0 && s.Kind != level.Cut {
 			return rows, way
 		}
-		if s.Kind != level.Cut {
-			open++
+		for k := range on {
+			if !goesOn(r, &e.l.Rooms[e.l.Pieces[s.Next].Room], s, k == 0) {
+				on[k]++
+			}
 		}
 		piece, from = s.Next, depth
 	}
+}
+
+// goesOn tells whether the ceilings or the floors on both sides of a side are one plane that looks the same.
+// Then it is painted where it ends, so it hides no object that faces the viewer; see docs/formats.md.
+func goesOn(a, b *level.Room, s *level.Side, ceiling bool) bool {
+	if a == b {
+		return true
+	}
+	pa, fa := painted(a, ceiling)
+	pb, fb := painted(b, ceiling)
+	if fa == fb && fa&(level.SkyCeiling|level.SkyFloor) != 0 {
+		return true
+	}
+	if s.Kind == level.Grate || pa != pb || fa != fb {
+		return false
+	}
+	for _, at := range [3][2]float64{{}, {4096, 0}, {0, 4096}} {
+		if planeHeight(a, ceiling, at[0], at[1]) != planeHeight(b, ceiling, at[0], at[1]) {
+			return false
+		}
+	}
+	return true
 }
 
 // ends is where the rays of a column can end in a piece.
@@ -371,6 +396,34 @@ var jitters = [4]struct{ columns, height float64 }{{-0.03, 0}, {0.03, 0}, {0, -1
 
 const farthest = 5 // pixels, and more than that
 
+// beyond is a pixel just outside of the picture, and what its ray meets.
+type beyond struct {
+	hit
+	way          []step
+	column, rise float64
+}
+
+// outside returns the pixels beside one that lie outside of the picture. What is one pixel off at the edge of
+// the picture can only be found there.
+func (s *shot) outside(x, y int) (out []beyond) {
+	v := s.w.View
+	if x > 0 && x < v.W-1 && y > 0 && y < v.H-1 {
+		return nil
+	}
+	for yy := y - 1; yy <= y+1; yy++ {
+		for xx := x - 1; xx <= x+1; xx++ {
+			if xx >= 0 && xx < v.W && yy >= 0 && yy < v.H {
+				continue
+			}
+			moved, row := *s.e, min(max(yy, 0), v.H-1)
+			moved.horizon += row - yy
+			rows, way := moved.column(float64(xx))
+			out = append(out, beyond{rows[row], way, float64(xx), moved.rise(row)})
+		}
+	}
+	return out
+}
+
 // away tells how far each pixel is from one whose ray meets what the walk has drawn there.
 func (s *shot) away() []int {
 	v := s.w.View
@@ -401,6 +454,9 @@ func (s *shot) away() []int {
 						away = 1
 					}
 				}
+			}
+			if away > 1 && slices.ContainsFunc(s.outside(x, y), func(n beyond) bool { return s.e.alike(drawn, &n.hit) }) {
+				away = 1
 			}
 			out[y*v.W+x] = away
 		}

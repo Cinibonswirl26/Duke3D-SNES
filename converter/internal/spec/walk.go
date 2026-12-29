@@ -229,13 +229,20 @@ func (w *Walker) project(a, b cells.Point, on bool) (l line, ok bool) {
 		l.x1 = w.column(xb, zb)
 	}
 	wide := int64(w.View.W)
-	right, ahead := (ex*w.sin-ey*w.cos)>>8, (ex*w.cos+ey*w.sin)>>8
+	// The direction of a side of less than 16 units needs 8 more bits, or its scale is wrong when it is seen
+	// end on.
+	bits := 0
+	if max(ex, -ex, ey, -ey) < 128 {
+		bits = 8
+	}
+	right, ahead := (ex*w.sin-ey*w.cos)>>(8-bits), (ex*w.cos+ey*w.sin)>>(8-bits)
 	l.dn = -2 * ahead
 	l.n = wide*right - (1-wide)*ahead
-	xa, za = xa>>7, za>>7
+	xa, za = xa<<bits>>7, za<<bits>>7
 	l.dm = 2 * za
 	l.m = (1-wide)*za - wide*xa
 	l.k = norm(w.View.FocalY / wide).times(w.View.inverse(norm(d)))
+	l.k.e -= bits
 	return l, true
 }
 

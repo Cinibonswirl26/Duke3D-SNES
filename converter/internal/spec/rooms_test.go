@@ -40,8 +40,7 @@ func TestRooms(t *testing.T) {
 		{"over two abysses, the far one deeper", yards(true, false, yard{near, 0, made.Cloud}, yard{near, 64 * unit, made.Plaster})},
 		{"the same over a fence", yards(true, true, yard{near, 0, made.Cloud}, yard{near, 64 * unit, made.Plaster})},
 	} {
-		// Where floor and ceiling meet, the middle of a plane can be behind the other one.
-		limits := usual.with(labels, 1_000_000).with(middleShades, 40)
+		limits := usual.with(labels, 1_000_000, 0, 0)
 		m := &made.Maker{}
 		m.Begin(c.rooms(m), 1024, 512, 512)
 		e, err := build.Convert(made.GRP(m.Map()), build.FirstEpisode[:1])

@@ -39,8 +39,12 @@ func (a *meeting) before(b *meeting) bool {
 	return d == 0 || (d > 0) == b.left
 }
 
-// noOrder tells whether two flat objects cross each other, or nearly: then there is no right order.
+// noOrder tells whether two flat objects cross each other, or two that face the viewer are at the same distance,
+// or nearly: then there is no right order.
 func (a *meeting) noOrder(b *meeting) bool {
+	if a.facing() && b.facing() {
+		return a.step == b.step && math.Abs(a.depth-b.depth) < .05
+	}
 	if a.object == nil || b.object == nil || a.facing() || b.facing() {
 		return false
 	}
@@ -52,6 +56,36 @@ func (a *meeting) noOrder(b *meeting) bool {
 		return min(c, d) < .1 && max(c, d) > -.1
 	}
 	return parts(a.object, b.object) && parts(b.object, a.object)
+}
+
+// ring tells whether two objects and a third one in the same piece hide each other in turn: then, too, there is
+// no right order.
+func (s *shot) ring(a, b *meeting, way []step) bool {
+	if a.object == nil || b.object == nil || a.step != b.step {
+		return false
+	}
+	if a.before(b) {
+		a, b = b, a
+	}
+	columns := func(o *level.Object) (x0, x1 int) {
+		t := thing{Object: o}
+		if !s.w.find(&t) {
+			return 0, 0
+		}
+		return t.line.x0, t.line.x1
+	}
+	a0, a1 := columns(a.object)
+	b0, b1 := columns(b.object)
+	return slices.ContainsFunc(s.w.Level.Pieces[way[a.step].piece].Objects, func(n int) bool {
+		o := &s.w.Level.Objects[n]
+		if o.Flat != nil && !(a.facing() && b.facing()) {
+			return false // the order of two flat ones is not known without a ray
+		}
+		c0, c1 := columns(o)
+		x, y := float64(o.X)/8-s.e.x, float64(o.Y)/8-s.e.y
+		c := &meeting{object: o, step: a.step, depth: x*s.e.cos + y*s.e.sin, left: x*float64(o.DY)-y*float64(o.DX) < 0}
+		return c0 < min(a1, b1) && c1 > max(a0, b0) && a.before(c) && c.before(b)
+	})
 }
 
 // Positions are rounded, so an object may lie in a piece or not if it is less than 0.3 units from its edge.
@@ -134,10 +168,12 @@ func outOf(p *level.Piece, x, y float64) float64 {
 
 // shows tells whether a ray that ends at h gets as far as something that it meets. What a ray hits at the
 // end of a piece is behind everything in it, but not behind its last side. An object that faces the
-// viewer is not cut by the floor and the ceiling of its room, also not where they are nearer.
+// viewer is not cut by the floor and the ceiling of its room, also not where they are nearer or belong to
+// another room into which they go on.
 func (m *meeting) shows(h *hit, way []step) bool {
 	return m.step < h.step || m.step == h.step && m.object != nil ||
-		m.facing() && (h.part == Ceiling || h.part == Floor) && way[m.step].open == way[h.step].open
+		m.facing() && (h.part == Ceiling && way[m.step].on[0] == way[h.step].on[0] ||
+			h.part == Floor && way[m.step].on[1] == way[h.step].on[1])
 }
 
 // first returns what a ray shows that ends at h: the nearest thing that it meets, or nil. rise is how much
@@ -198,10 +234,16 @@ func (s *shot) things() []int {
 					}
 				}
 			}
+			if out[i] > 1 && slices.ContainsFunc(s.outside(x, y), func(n beyond) bool {
+				return right(first(s.meetings(e, n.column, n.way)[1], &n.hit, n.way, e.z, n.rise))
+			}) {
+				out[i] = 1
+			}
 			for j := 0; j < len(met[x][1]) && out[i] > 1; j++ {
 				m := &met[x][1][j]
 				at, row := e.z+e.rise(y)*m.depth, m.depth/e.fy
-				if m.label == got && at > m.low-row && at < m.high+row && want[i][1] != nil && m.noOrder(want[i][1]) {
+				if m.label == got && at > m.low-row && at < m.high+row && want[i][1] != nil &&
+					(m.noOrder(want[i][1]) || s.ring(m, want[i][1], s.ways[x])) {
 					out[i] = 0
 				}
 			}

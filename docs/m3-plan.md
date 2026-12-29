@@ -1,6 +1,6 @@
 # M3 plan: read the player's levels
 
-Status: **done**. Every pass condition is met but one: a few edges are more than 1 pixel off, 331 of 46 million
+Status: **done**. Every pass condition is met but one: a few edges are more than 1 pixel off, 1 in 616,000 of the
 wall and plane pixels in the real levels. The results are in `docs/results.md`.
 
 M3 makes the converter that turns level and texture data from a player's own GRP into data the

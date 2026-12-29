@@ -294,12 +294,15 @@ func (s *shot) surface(on *surface, p *pixels, stored, i int, t *tally) {
 	t.add(on.kind+texelsAcross, off-wide/4, s, i)
 	t.add(on.kind+texelsDown, apart(row, down)-per, s, i)
 	if on.kind == flats {
-		off := 2 * on.beside(column, row)
+		beside := on.beside(column, row)
+		off := 2 * beside
 		// The texels in a row are rounded by up to 1/512, which adds up with the rows from the horizon.
 		edge := min(math.Abs(share), math.Abs(1-share))*math.Abs(on.along) <= wide ||
 			min(math.Abs(below), math.Abs(on.tall-below)) <= per+math.Abs(e.rise(y))*e.fy/512
 		if off > 0 && !edge {
 			off++
+		} else if off > 0 && beside <= math.Ceil(max(wide, per)) {
+			off = 2
 		}
 		t.add(besideFlats, off, s, i)
 	}
@@ -342,8 +345,10 @@ func (s *shot) sprite(n int, lights []int, p *pixels, i int, t *tally) {
 	per = float64(img.Rows) / tall
 	below := float64(o.High)/8 - e.z - e.rise(i/v.W)*depth // the upper edge
 	// Its edges are rounded to whole rows, and the picture is stretched between them. How many texels a row
-	// has is rounded to 1/256, which adds up if the upper edge is far above the window.
-	t.add(sprites+texelsDown, math.Abs(row-float64(img.Row)-below*per)-.5-1.5*depth/e.fy*per-below*e.fy/depth/256, s, i)
+	// has is rounded to 1/256, which adds up if the upper edge is far above the window. The scale is rounded to
+	// 1/4,096 row for each unit of depth, which adds up with the height above the eye.
+	rows := 1.5 + math.Abs(float64(o.High)/8-e.z)/4096
+	t.add(sprites+texelsDown, math.Abs(row-float64(img.Row)-below*per)-.5-rows*depth/e.fy*per-below*e.fy/depth/256, s, i)
 }
 
 // textures compares all pixels of walls, and then all of what is drawn over them.

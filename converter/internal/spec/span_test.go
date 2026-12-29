@@ -59,3 +59,43 @@ func TestScaleStaysInRange(t *testing.T) {
 		}
 	}
 }
+
+// TestScaleOfShortSides projects sides of up to 30 units that are seen nearly end on. The scale of a column has to
+// be between the true ones of the two ends. It can be off where the viewer stands almost exactly in line with a
+// side, because then a part of a column is much longer than the side.
+func TestScaleOfShortSides(t *testing.T) {
+	rnd := rand.New(rand.NewSource(1))
+	for _, shape := range []string{"tall", "wide"} {
+		v := testView(shape)
+		w := &Walker{View: v}
+		seen, off := 0, 0
+		for seen < 20_000 {
+			angle := uint16(rnd.Intn(65536))
+			w.sin, w.cos = Sine(angle), Cosine(angle)
+			w.cam.X, w.cam.Y = int64(rnd.Intn(256)), int64(rnd.Intn(256))
+			way := float64(angle)*math.Pi/32768 + rnd.Float64()*1.6 - .8          // where the side is
+			far, long := math.Exp(rnd.Float64()*4+6), math.Exp(rnd.Float64()*5.5) // 1/8 unit
+			turn := way + (rnd.Float64()-.5)*.2 + float64(rnd.Intn(2))*math.Pi
+			a := cells.Point{X: int64(far * math.Cos(way)), Y: int64(far * math.Sin(way))}
+			b := cells.Point{X: a.X + int64(math.Round(long*math.Cos(turn))), Y: a.Y + int64(math.Round(long*math.Sin(turn)))}
+			l, ok := w.project(a, b, false)
+			if !ok || l.x0 >= l.x1 {
+				continue
+			}
+			seen++
+			scale := func(p cells.Point) float64 {
+				ahead := (float64(p.X)-float64(w.cam.X)/256)*float64(w.cos) + (float64(p.Y)-float64(w.cam.Y)/256)*float64(w.sin)
+				return float64(v.FocalY) / 16 / (ahead / 32768 / 8)
+			}
+			low, high := min(scale(a), scale(b)), max(scale(a), scale(b))
+			for _, c := range []int{l.x0, l.x1 - 1} {
+				got := float64(l.scale(c).at(16)) / 65536
+				off += b2i(max(low/got, got/high) > 1.01)
+			}
+		}
+		t.Logf("%s: %d scales of %d sides are more than 1%% off", shape, off, seen)
+		if off > seen/100 {
+			t.Errorf("%s: %d scales of %d sides are more than 1%% off", shape, off, seen)
+		}
+	}
+}
