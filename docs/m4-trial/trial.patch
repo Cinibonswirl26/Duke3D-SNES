@@ -1,0 +1,4949 @@
+--- a/converter/internal/contract/fit/attack.go
++++ b/converter/internal/contract/fit/attack.go
+@@ -0,0 +1,164 @@
++package main
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"os"
++	"strings"
++
++	"slipway/internal/spec"
++)
++
++func ruleFrom(file, name string) (*Try, error) {
++	data, err := os.ReadFile(file)
++	if err != nil {
++		return nil, err
++	}
++	var tries []Try
++	if err := json.Unmarshal(data, &tries); err != nil {
++		return nil, err
++	}
++	for i := range tries {
++		if tries[i].Name == name {
++			return &tries[i], nil
++		}
++	}
++	return nil, fmt.Errorf("no rule %s", name)
++}
++
++func printed(all []shot, which string) error {
++	for _, x := range strings.Split(which, ",") {
++		s := all[number(x)]
++		fmt.Println(s.level, s.cam.X, s.cam.Y, s.cam.Z, s.cam.Angle, s.cam.Horizon, s.cam.Piece, 0, s.tour)
++	}
++	return nil
++}
++
++// check draws every picture without a limit, with the rule as the code has it, and as its words have it.
++func check(w *world, all []shot, file, name string, every int) error {
++	r, err := ruleFrom(file, name)
++	if err != nil {
++		return err
++	}
++	p := spec.NewPicture(w.view, w.bank)
++	n := map[string]int{}
++	most := map[string]int{}
++	px := w.view.W * w.view.H
++	once := func(kind string) {
++		empty, twice := 0, 0
++		for _, v := range p.Painted {
++			empty += b2i(v == 0)
++			twice += b2i(v > 1)
++		}
++		if empty > 0 {
++			fmt.Fprintln(os.Stderr, kind, "unpainted", empty, "picture", n["pictures"]-1)
++		}
++		n[kind+" with unpainted pixels"] += b2i(empty > 0)
++		n[kind+" with pixels painted twice"] += b2i(twice > 0)
++	}
++	for i := range all {
++		if i%every != 0 {
++			continue
++		}
++		s := &all[i]
++		n["pictures"]++
++		(&Try{Limits: &spec.LookRule{}}).set()
++		k := w.walker(s)
++		k.Walk(p, s.cam)
++		truth := append([]byte(nil), p.Pixels...)
++		once("unlimited")
++		soft, hard := false, false
++		sum := 0
++		r.set()
++		spec.Literal = false
++		k = w.walker(s)
++		k.Walk(p, s.cam)
++		once("limited")
++		code := append([]byte(nil), p.Pixels...)
++		cuts := len(k.CutInfo)
++		sum = k.Rough(r.Limits)
++		_ = sum
++		for b := range k.Batches {
++			c := &k.Batches[b]
++			most["found in a batch"] = max(most["found in a batch"], c.Found)
++			most["records"] = max(most["records"], c.Records)
++			most["wall list"] = max(most["wall list"], c.MostBytes)
++			most["put off bytes"] = max(most["put off bytes"], c.MostPut)
++			most["sloping planes"] = max(most["sloping planes"], c.Slopes)
++			most["pieces of a batch"] = max(most["pieces of a batch"], c.Pieces)
++			most["compared in a batch"] = max(most["compared in a batch"], c.Compared)
++			n["batches in which the wall list was drawn early"] += b2i(c.Full > 0)
++		}
++		most["waiting"] = max(most["waiting"], k.Most)
++		most["things"] = max(most["things"], k.Later)
++		most["columns of things"] = max(most["columns of things"], k.Columns)
++		most["cut openings"] = max(most["cut openings"], cuts)
++		most["entered"] = max(most["entered"], k.Entered)
++		d := w.eye.compare(truth, code)
++		n["with a cut"] += b2i(cuts > 0)
++		n["changed"] += b2i(d.Changed > 0)
++		n["changed without a cut"] += b2i(d.Changed > 0 && cuts == 0)
++		if d.Over10*100 > px && cuts == 0 {
++			fmt.Fprintln(os.Stderr, "clear without a cut", i, d.Changed, d.Over10)
++		}
++		n["clearly changed without a cut"] += b2i(d.Over10*100 > px && cuts == 0)
++		n["cut, but not changed"] += b2i(d.Changed == 0 && cuts > 0)
++		if cuts == 0 {
++			most["pixels changed without a cut"] = max(most["pixels changed without a cut"], d.Changed)
++		}
++		spec.Literal, spec.Vary = true, 0
++		t := w.walker(s)
++		t.Walk(p, s.cam)
++		spec.Literal = false
++		wide, top := t.Wide()
++		most["work, all sums"] = max(most["work, all sums"], top)
++		n["work over 16 bits"] += b2i(wide)
++		if !bytes.Equal(code, p.Pixels) {
++			n["words give another picture"]++
++			e := w.eye.compare(code, p.Pixels)
++			n["words give a clearly other picture"] += b2i(e.Over10*100 > px)
++		}
++		_, _ = soft, hard
++	}
++	out, _ := json.Marshal(map[string]any{"count": n, "most": most})
++	fmt.Println(string(out))
++	return nil
++}
++
++// vary changes one thing in the words at a time.
++func vary(w *world, all []shot, file, name string, every int, which string) error {
++	r, err := ruleFrom(file, name)
++	if err != nil {
++		return err
++	}
++	p := spec.NewPicture(w.view, w.bank)
++	px := w.view.W * w.view.H
++	n, clear := map[string]int{}, map[string]int{}
++	pictures := 0
++	for i := range all {
++		if i%every != 0 {
++			continue
++		}
++		s := &all[i]
++		pictures++
++		r.set()
++		spec.Literal, spec.Vary = true, 0
++		t := w.walker(s)
++		t.Walk(p, s.cam)
++		want := append([]byte(nil), p.Pixels...)
++		for _, v := range strings.Split(which, ",") {
++			spec.Vary = number(v)
++			t := w.walker(s)
++			t.Walk(p, s.cam)
++			if !bytes.Equal(want, p.Pixels) {
++				n[v]++
++				clear[v] += b2i(w.eye.compare(want, p.Pixels).Over10*100 > px)
++			}
++		}
++		spec.Literal, spec.Vary = false, 0
++	}
++	out, _ := json.Marshal(map[string]any{"pictures": pictures, "other": n, "clear": clear})
++	fmt.Println(string(out))
++	return nil
++}
+--- a/converter/internal/contract/fit/hunt.go
++++ b/converter/internal/contract/fit/hunt.go
+@@ -0,0 +1,157 @@
++package main
++
++import (
++	"encoding/json"
++	"fmt"
++	"math/rand"
++	"os"
++
++	"slipway/internal/cells"
++	"slipway/internal/level"
++	"slipway/internal/spec"
++	"slipway/internal/views"
++)
++
++// pricer computes fields from the counts of a picture, with the price list of the plan and the fitted formula for drawing.
++type pricer struct {
++	at    map[string]int
++	names []string
++	clock []float64
++	one   float64
++	front [4]float64
++	up    float64
++}
++
++func newPricer(file, shape string) (*pricer, error) {
++	data, err := os.ReadFile(file)
++	if err != nil {
++		return nil, err
++	}
++	var all map[string]struct {
++		Names  []string
++		Clocks []float64
++		One    float64
++	}
++	if err := json.Unmarshal(data, &all); err != nil {
++		return nil, err
++	}
++	d := all[shape]
++	p := &pricer{at: map[string]int{}, names: d.Names, clock: d.Clocks, one: d.One, front: [4]float64{6124, 724, 393, 714}, up: .35}
++	if shape == "wide" {
++		p.front, p.up = [4]float64{6260, 770, 381, 637}, .31
++	}
++	var h struct{ Names []string }
++	b := header(nil)
++	json.Unmarshal(b[:len(b)-1], &h)
++	for i, n := range h.Names {
++		if _, ok := p.at[n]; !ok {
++			p.at[n] = i
++		}
++	}
++	return p, nil
++}
++
++func (p *pricer) fields(r []int32, g float64) float64 {
++	v := func(n string) float64 { return float64(r[p.at[n]]) }
++	draw := p.one
++	for i, n := range p.names {
++		draw += p.clock[i] * v(n)
++	}
++	n := v("n")
++	c := draw + n*p.front[0] + v("Pieces")*p.front[1] + v("Sides")*p.front[2] + v("Seen")*p.front[3]
++	c += 820*(v("Walls")+v("Openings")+v("FoundFlat")) + 840*v("Maps") + 2700*(n-1) + 2500*n + 2500*v("hasMaps")
++	q := 10000 + 25*(v("PickRead")+v("JoinRead")+v("Area")) + 30*v("Asked") + 2000*v("hasSearched") + 1500*v("Searched") + 500*v("Large") + 2000*v("hasSlopes") + 600*v("Slopes")
++	q += 2700*v("hasHeads") + 330*v("Walls") + 480*v("Openings") + 1800*v("hasLines") + 1360*v("Lines") + 1300*(v("Fills")+v("FillTilts")) + 1400*v("hasTextures") + 290*v("Textures")
++	q += 4700*v("hasListed") + 350*v("Listed") + 1000*v("Found") + 60*v("Compared") + 2500*(v("Shown")+v("Flats")+v("Grates")) + 250*v("ObjectCuts") + 700*v("Filled")
++	return p.up + (c+g*q)/356746
++}
++
++func insideOf(p *level.Piece, x, y int64) bool {
++	for i, s := range p.Sides {
++		n := p.Sides[(i+1)%len(p.Sides)].At
++		if cells.Turn(cells.Point{X: s.At.X << 8, Y: s.At.Y << 8}, cells.Point{X: n.X << 8, Y: n.Y << 8}, cells.Point{X: x, Y: y}) <= 0 {
++			return false
++		}
++	}
++	return true
++}
++
++// stand puts a camera at the height of someone who stands there. ok is false if nobody can.
++func stand(l *level.Level, c spec.Camera, from int) (spec.Camera, bool) {
++	seen, queue := map[int]bool{from: true}, []int{from}
++	for len(queue) > 0 && len(seen) < 60 {
++		n := queue[0]
++		queue = queue[1:]
++		p := &l.Pieces[n]
++		if insideOf(p, c.X, c.Y) {
++			r := &l.Rooms[p.Room]
++			floor, ceiling := r.FloorAt(int(c.X>>8), int(c.Y>>8)), r.CeilingAt(int(c.X>>8), int(c.Y>>8))
++			if ceiling-floor < 16*8 {
++				return c, false
++			}
++			c.Z, c.Piece = int64(min(floor+views.Eye, ceiling-views.Head))<<8, n
++			return c, true
++		}
++		for _, s := range p.Sides {
++			if s.Next != level.None && !seen[s.Next] {
++				seen[s.Next] = true
++				queue = append(queue, s.Next)
++			}
++		}
++	}
++	return c, false
++}
++
++// hunt climbs from each camera to slower pictures beside it.
++func hunt(w *world, all []shot, shape, file, name, formula string, rounds int, guess float64, free bool) error {
++	r, err := ruleFrom(file, name)
++	if err != nil {
++		return err
++	}
++	price, err := newPricer(formula, shape)
++	if err != nil {
++		return err
++	}
++	r.set()
++	p := spec.NewPicture(w.view, w.bank)
++	cost := func(s *shot) (float64, float64) {
++		k := w.walker(s)
++		k.Walk(p, s.cam)
++		x := row(0, s, k, p, nil)
++		return price.fields(x, guess), price.fields(x, 1)
++	}
++	rnd := rand.New(rand.NewSource(77))
++	for i := range all {
++		s := all[i]
++		start, _ := cost(&s)
++		best, now, one := s, start, 0.0
++		reach := 48.0
++		for k := range rounds {
++			t := best
++			f := reach
++			if k%3 == 0 {
++				f = reach / 8
++			}
++			t.cam.X += int64(rnd.NormFloat64() * f * 2048)
++			t.cam.Y += int64(rnd.NormFloat64() * f * 2048)
++			t.cam.Angle += uint16(int(rnd.NormFloat64() * f * 60))
++			c, ok := stand(t.l, t.cam, t.cam.Piece)
++			if !ok {
++				continue
++			}
++			if free {
++				r := &t.l.Rooms[t.l.Pieces[c.Piece].Room]
++				floor, ceiling := int64(r.FloorAt(int(c.X>>8), int(c.Y>>8)))<<8, int64(r.CeilingAt(int(c.X>>8), int(c.Y>>8)))<<8
++				c.Z = min(max(best.cam.Z+int64(rnd.NormFloat64()*f*1024), floor+views.Head<<8), ceiling-views.Head<<8)
++				c.Horizon = min(max(best.cam.Horizon+int(rnd.NormFloat64()*f/3), 1), w.view.H)
++			}
++			t.cam = c
++			if v, o := cost(&t); v > now {
++				best, now, one = t, v, o
++			}
++		}
++		c := best.cam
++		fmt.Println(s.level, c.X, c.Y, c.Z, c.Angle, c.Horizon, c.Piece, 0, i, fmt.Sprintf("%.3f %.3f %.3f", start, now, one))
++	}
++	return nil
++}
+--- a/converter/internal/contract/fit/main.go
++++ b/converter/internal/contract/fit/main.go
+@@ -0,0 +1,876 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Fit runs rules that limit the work of a view over many pictures, and writes numbers only.
++//
++//	fit base  FILE SHAPE TABLES SET OUT                   every picture without a limit
++//	fit rules FILE SHAPE TABLES SET BASE RULES.json OUT    for each rule: the pictures that it can change
++//	fit lists FILE SHAPE TABLES SET RULES.json RULE N,N,.. the draw lists of some pictures, to standard output
++//
++// FILE is a game file, or "made". SET is views:SEED:EACH, open:SEED:EACH (all doors open), or
++// move:SEED:EACH:FRAMES; EACH is below 0 for walks from busy places.
++// A file of numbers has a line of JSON, then rows of 32-bit numbers.
++package main
++
++import (
++	"bufio"
++	"encoding/binary"
++	"encoding/json"
++	"fmt"
++	"math"
++	"math/rand"
++	"os"
++	"reflect"
++	"sort"
++	"strconv"
++	"strings"
++
++	"slipway/internal/build"
++	"slipway/internal/grp"
++	"slipway/internal/level"
++	"slipway/internal/made"
++	"slipway/internal/pictures"
++	"slipway/internal/rom"
++	"slipway/internal/spec"
++	"slipway/internal/views"
++)
++
++// Eye compares two colours of the window.
++type Eye struct{ e, l, c [65536]float32 }
++
++func lab(c [3]int) (out [3]float64) {
++	var v [3]float64
++	for i := range c {
++		s := float64(c[i]*255/31) / 255
++		if s <= 0.04045 {
++			v[i] = s / 12.92
++		} else {
++			v[i] = math.Pow((s+0.055)/1.055, 2.4)
++		}
++	}
++	x := (0.4124*v[0] + 0.3576*v[1] + 0.1805*v[2]) / 0.95047
++	y := 0.2126*v[0] + 0.7152*v[1] + 0.0722*v[2]
++	z := (0.0193*v[0] + 0.1192*v[1] + 0.9505*v[2]) / 1.08883
++	f := func(t float64) float64 {
++		if t > 216.0/24389 {
++			return math.Cbrt(t)
++		}
++		return (24389.0/27*t + 16) / 116
++	}
++	return [3]float64{116*f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))}
++}
++
++func newEye(r *pictures.Ramps) *Eye {
++	var l [256][3]float64
++	for i := range l {
++		l[i] = lab(r.Shown(i>>4, i&15))
++	}
++	o := &Eye{}
++	for a := range 256 {
++		for b := range 256 {
++			dl, da, db := l[b][0]-l[a][0], l[b][1]-l[a][1], l[b][2]-l[a][2]
++			k := a<<8 | b
++			o.l[k], o.c[k] = float32(dl), float32(math.Hypot(da, db))
++			o.e[k] = float32(math.Sqrt(dl*dl + da*da + db*db))
++		}
++	}
++	return o
++}
++
++// Diff is how far one picture is from another.
++type Diff struct {
++	Changed, Over5, Over10, Over20 int
++	E, L, Dark, C                  float64 // sums; Dark is L with its sign
++}
++
++func (y *Eye) compare(a, b []byte) (d Diff) {
++	for i := range a {
++		if a[i] == b[i] {
++			continue
++		}
++		k := int(a[i])<<8 | int(b[i])
++		d.Changed++
++		e := y.e[k]
++		if e > 5 {
++			d.Over5++
++		}
++		if e > 10 {
++			d.Over10++
++		}
++		if e > 20 {
++			d.Over20++
++		}
++		d.E += float64(e)
++		d.L += math.Abs(float64(y.l[k]))
++		d.Dark += float64(y.l[k])
++		d.C += float64(y.c[k])
++	}
++	return d
++}
++
++type world struct {
++	view    *spec.View
++	episode *build.Episode
++	images  []spec.Image
++	bank    func(int) []byte
++	eye     *Eye
++	names   []string
++	means   map[*level.Level]*spec.Mean
++	opened  bool
++}
++
++func load(file, shape, tables string) (*world, error) {
++	var data []byte
++	var err error
++	if file == "made" {
++		data = made.GRP(made.Levels()...)
++	} else if data, err = os.ReadFile(file); err != nil {
++		return nil, err
++	}
++	t, err := os.ReadFile(tables)
++	if err != nil {
++		return nil, err
++	}
++	w := &world{}
++	if w.view, err = spec.NewView(shape, t); err != nil {
++		return nil, err
++	}
++	archive, err := grp.Read(data)
++	if err != nil {
++		return nil, err
++	}
++	for _, name := range build.FirstEpisode {
++		if archive.Get(name) != nil {
++			w.names = append(w.names, name)
++		}
++	}
++	if w.episode, err = build.Convert(data, w.names); err != nil {
++		return nil, err
++	}
++	w.images = views.Images(w.episode)
++	textures := w.episode.Store.Data()
++	w.bank = func(n int) []byte {
++		at := (n - build.FirstTexture) * rom.BankSize
++		return textures[at : at+rom.BankSize]
++	}
++	w.eye = newEye(w.episode.Store.Ramps)
++	w.means = map[*level.Level]*spec.Mean{}
++	for _, l := range w.episode.Levels {
++		w.means[l] = w.mean(l)
++	}
++	return w, nil
++}
++
++// mean finds the colour that all walls of a room have together, with their light but without that of the room:
++// ramp x 16 + step.
++func (w *world) mean(l *level.Level) *spec.Mean {
++	r := w.episode.Store.Ramps
++	cache := map[[2]int][3]float64{}
++	average := func(t level.Texture) (sum [3]float64) {
++		k := [2]int{t.Bank, t.Slot}
++		if v, ok := cache[k]; ok {
++			return v
++		}
++		for _, x := range w.bank(t.Bank)[(t.Slot-8)*4096 : (t.Slot-7)*4096] {
++			c := r.Colour(int(x>>4), int(x&15)-8)
++			for i := range c {
++				sum[i] += float64(c[i]) / 4096
++			}
++		}
++		cache[k] = sum
++		return sum
++	}
++	type total struct {
++		c             [3]float64
++		light, weight float64
++	}
++	pieces, rooms := make([]total, len(l.Pieces)), make([]total, len(l.Rooms))
++	var all total
++	out := &spec.Mean{Texel: make([]int, len(l.Pieces)), Light: make([]int, len(l.Pieces)), Long: make([]int, len(l.Pieces))}
++	for n, p := range l.Pieces {
++		room := &l.Rooms[p.Room]
++		area := 0.0
++		for k, s := range p.Sides {
++			b := p.Sides[(k+1)%len(p.Sides)].At
++			area += float64(s.At.Y*b.X-s.At.X*b.Y) / 2
++			long := math.Hypot(float64(b.X-s.At.X), float64(b.Y-s.At.Y))
++			add := func(t *level.Part, light int, high int) {
++				if t.Scale == 0 || t.Changing != level.None || high <= 0 {
++					return
++				}
++				c, weight := average(t.Texture), long*float64(high)
++				for _, to := range []*total{&pieces[n], &rooms[p.Room], &all} {
++					for i := range c {
++						to.c[i] += c[i] * weight
++					}
++					to.light += float64(light) * weight
++					to.weight += weight
++				}
++			}
++			switch {
++			case s.Kind == level.Wall:
++				add(&s.Look[0], s.Light, room.Ceiling-room.Floor)
++			case s.Kind != level.Cut:
++				other := &l.Rooms[l.Pieces[s.Next].Room]
++				add(&s.Look[0], s.Light, room.Ceiling-max(other.Ceiling, room.Floor))
++				add(&s.Look[1], s.LightBelow, min(other.Floor, room.Ceiling)-room.Floor)
++			}
++		}
++		out.Long[n] = int(math.Sqrt(math.Abs(area)))
++	}
++	for n, p := range l.Pieces {
++		t := pieces[n]
++		if true { // all walls of the room, so that pieces of one room look alike
++			t = rooms[p.Room]
++		}
++		if t.weight == 0 {
++			t = all
++		}
++		var c [3]int
++		for i := range c {
++			c[i] = int(t.c[i]/t.weight + .5)
++		}
++		ramp, b := r.Nearest(c)
++		out.Texel[n] = ramp*16 + 8 + min(max(b-int(math.Floor(t.light/t.weight+.5)), 0), 7)
++	}
++	return out
++}
++
++func unpainted(p *spec.Picture) (n int) {
++	for _, v := range p.Painted {
++		if v == 0 {
++			n++
++		}
++	}
++	return n
++}
++
++func number(s string) int { v, _ := strconv.Atoi(s); return v }
++
++func numbers(v reflect.Value) (out []int) {
++	for i := range v.NumField() {
++		if v.Field(i).Kind() == reflect.Int {
++			out = append(out, int(v.Field(i).Int()))
++		}
++	}
++	return out
++}
++
++func names(t reflect.Type) (out []string) {
++	for i := range t.NumField() {
++		if t.Field(i).Type.Kind() == reflect.Int {
++			out = append(out, t.Field(i).Name)
++		}
++	}
++	return out
++}
++
++// onlySeeThrough tells which changing textures are nowhere but in openings: only those can be gone.
++func onlySeeThrough(l *level.Level) []bool {
++	gone := make([]bool, len(l.Changing))
++	for i := range gone {
++		gone[i] = true
++	}
++	for _, p := range l.Pieces {
++		for _, s := range p.Sides {
++			for k, part := range s.Look {
++				if part.Changing != level.None && k < 2 {
++					gone[part.Changing] = false
++				}
++			}
++		}
++	}
++	for _, o := range l.Objects {
++		if o.Flat != nil && o.Flat.Changing != level.None {
++			gone[o.Flat.Changing] = false
++		}
++	}
++	return gone
++}
++
++// current picks what each changing texture shows now: one of its pictures, or nothing.
++func current(l *level.Level, gone []bool, rnd *rand.Rand) []uint16 {
++	now := make([]uint16, len(l.Changing))
++	for i, c := range l.Changing {
++		if gone[i] && rnd.Intn(4) == 0 {
++			continue
++		}
++		slot := c.First.Bank*8 + c.First.Slot - 8 + rnd.Intn(c.Pictures)
++		now[i] = uint16((8|slot&7)<<12 | slot>>3)
++	}
++	return now
++}
++
++// Try is a rule. Without Limits nothing is limited.
++type Try struct {
++	Name   string
++	Limits *spec.LookRule
++	Table  bool
++}
++
++func (t *Try) set() {
++	spec.Batch = spec.Rules{Sides: 16, Pieces: 32, Records: 48, Objects: 85, Waiting: 128, List: 2048, SkipShut: true, Nearest: true, Join: 128, Columns: number(os.Getenv("COLUMNS_"))}
++	spec.Look = spec.LookRule{}
++	if t.Limits != nil {
++		spec.Look = *t.Limits
++		spec.Look.On = true
++		if spec.Look.Columns > 0 {
++			spec.Batch.Columns = spec.Look.Columns
++		}
++	}
++}
++
++type shot struct {
++	level, tour int
++	l           *level.Level
++	cam         spec.Camera
++	phase       int
++	now         []uint16
++}
++
++// shots are the pictures of a set.
++func (w *world) shots(set string) (all []shot) {
++	a := strings.Split(set, ":")
++	seed, each := int64(number(a[1])), number(a[2])
++	switch a[0] {
++	case "views", "open":
++		for i, l := range w.episode.Levels {
++			if a[0] == "open" {
++				l = views.Opened(l)
++				w.means[l] = w.mean(l)
++			}
++			places := views.NewPlaces(l, seed)
++			rnd := rand.New(rand.NewSource(seed))
++			gone := onlySeeThrough(l)
++			for k := range each {
++				all = append(all, shot{i, 0, l, places.Next(w.view), k, current(l, gone, rnd)})
++			}
++		}
++	case "move":
++		for t, x := range w.tours(seed, each, number(a[3]), "") {
++			for _, c := range x.cams {
++				all = append(all, shot{x.level, t, x.l, c, 0, nil})
++			}
++		}
++	case "moveopen":
++		w.opened = true
++		for t, x := range w.tours(seed, each, number(a[3]), "") {
++			for _, c := range x.cams {
++				all = append(all, shot{x.level, t, x.l, c, 0, nil})
++			}
++		}
++	case "eyes": // any height of the eye between the floor and the ceiling, any horizon
++		for i, l := range w.episode.Levels {
++			places := views.NewPlaces(l, seed)
++			rnd := rand.New(rand.NewSource(seed))
++			gone := onlySeeThrough(l)
++			for k := range each {
++				c := places.Next(w.view)
++				r := &l.Rooms[l.Pieces[c.Piece].Room]
++				x, y := int(c.X>>8), int(c.Y>>8)
++				floor, ceiling := r.FloorAt(x, y)+views.Head, r.CeilingAt(x, y)-views.Head
++				c.Z = int64(floor+rnd.Intn(max(1, ceiling-floor)))<<8 + int64(rnd.Intn(256))
++				c.Horizon = 1 + rnd.Intn(w.view.H)
++				all = append(all, shot{i, 0, l, c, k, current(l, gone, rnd)})
++			}
++		}
++	case "cams": // cams:0:0:FILE, a camera in each line: level x y z angle horizon piece open tour
++		data, err := os.ReadFile(a[3])
++		if err != nil {
++			panic(err)
++		}
++		shut := w.episode.Levels
++		opened := make([]*level.Level, len(shut))
++		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
++			var n [9]int
++			for i, x := range strings.Fields(line) {
++				n[i] = number(x)
++			}
++			l := shut[n[0]]
++			if n[7] == 1 {
++				if opened[n[0]] == nil {
++					opened[n[0]] = views.Opened(l)
++					w.means[opened[n[0]]] = w.mean(opened[n[0]])
++				}
++				l = opened[n[0]]
++			}
++			all = append(all, shot{n[0], n[8], l, spec.Camera{X: int64(n[1]), Y: int64(n[2]), Z: int64(n[3]), Angle: uint16(n[4]), Horizon: n[5], Piece: n[6]}, 0, nil})
++		}
++	case "crowd": // places in the three pieces of each level that list the most objects, and in the pieces beside them
++		for i, l := range w.episode.Levels {
++			order := make([]int, len(l.Pieces))
++			for k := range order {
++				order[k] = k
++			}
++			sort.SliceStable(order, func(a, b int) bool { return len(l.Pieces[order[a]].Objects) > len(l.Pieces[order[b]].Objects) })
++			in := map[int]bool{}
++			for _, k := range order[:3] {
++				in[k] = true
++				for _, side := range l.Pieces[k].Sides {
++					if side.Kind != level.Wall {
++						in[side.Next] = true
++					}
++				}
++			}
++			places := views.NewPlaces(l, seed)
++			for k, tries := 0, 0; k < each && tries < 3000000; tries++ {
++				if c := places.Next(w.view); in[c.Piece] {
++					all = append(all, shot{i, 0, l, c, k, nil})
++					k++
++				}
++			}
++		}
++	default:
++		panic(set)
++	}
++	return all
++}
++
++var countNames = names(reflect.TypeOf(spec.Count{}))
++var drawnNames = names(reflect.TypeOf(spec.Counts{}))
++var extraNames = names(reflect.TypeOf(spec.Extra{}))
++var hasNames = []string{"Listed", "Maps", "Searched", "Slopes", "Heads", "Lines", "Textures"}
++var mostNames = []string{"Pieces", "Records", "Found", "MostPut", "MostBytes", "Listed", "Slopes", "Compared", "MostListed", "MostFound", "Walls", "Openings", "Broad"}
++var otherNames = strings.Fields("i level tour n spent size most later columns leftout")
++var lookNames = strings.Fields("changed over5 over10 over20 err ncut cutnear cutarea cut512 cut256 cut512big shown lost lost3 lost3near lostnear lostwide flips jumpchanged jump10 jump20 jumperr hole")
++
++func header(rule *Try) []byte {
++	var n []string
++	n = append(n, otherNames...)
++	n = append(n, countNames...)
++	for _, k := range hasNames {
++		n = append(n, "has"+k)
++	}
++	for _, k := range mostNames {
++		n = append(n, "most"+k)
++	}
++	for _, k := range drawnNames {
++		n = append(n, "D"+k)
++	}
++	for _, k := range extraNames {
++		n = append(n, "X"+k)
++	}
++	n = append(n, lookNames...)
++	b, _ := json.Marshal(map[string]any{"names": n, "rule": rule})
++	return append(b, 10)
++}
++
++var hasAt, mostAt = where(hasNames), where(mostNames)
++
++func where(list []string) (out []int) {
++	for _, k := range list {
++		for i, n := range countNames {
++			if n == k {
++				out = append(out, i)
++			}
++		}
++	}
++	return out
++}
++
++func row(i int, s *shot, k *spec.Walker, p *spec.Picture, look []int) (out []int32) {
++	add := func(v ...int) {
++		for _, x := range v {
++			out = append(out, int32(x))
++		}
++	}
++	add(i, s.level, s.tour, len(k.Batches), k.Spent, k.Size, k.Most, k.Later, k.Columns, k.LeftOut)
++	sum, has, most := make([]int, len(countNames)), make([]int, len(hasNames)), make([]int, len(mostNames))
++	for b := range k.Batches {
++		n := numbers(reflect.ValueOf(k.Batches[b]))
++		for j, v := range n {
++			sum[j] += v
++		}
++		for j, at := range hasAt {
++			if n[at] > 0 {
++				has[j]++
++			}
++		}
++		for j, at := range mostAt {
++			most[j] = max(most[j], n[at])
++		}
++	}
++	add(sum...)
++	add(has...)
++	add(most...)
++	add(numbers(reflect.ValueOf(p.Counts))...)
++	add(numbers(reflect.ValueOf(p.Extra))...)
++	if look == nil {
++		look = make([]int, len(lookNames))
++	}
++	add(look...)
++	return out
++}
++
++func (w *world) walker(s *shot) *spec.Walker {
++	return &spec.Walker{View: w.view, Level: s.l, Images: w.images, Phase: s.phase, Now: s.now, Means: w.means[s.l]}
++}
++
++func columnsOf(k *spec.Walker) map[int]int {
++	seen := map[int]int{}
++	for _, d := range k.DrawnThings() {
++		seen[d[0]] += d[2] - d[1]
++	}
++	return seen
++}
++
++func base(w *world, all []shot, to string) error {
++	f, err := os.Create(to)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	out := bufio.NewWriterSize(f, 1<<20)
++	defer out.Flush()
++	out.Write(header(nil))
++	p := spec.NewPicture(w.view, w.bank)
++	(&Try{Limits: &spec.LookRule{}}).set() // nothing is left out, but what a limit needs is counted
++	for i := range all {
++		k := w.walker(&all[i])
++		k.Walk(p, all[i].cam)
++		binary.Write(out, binary.LittleEndian, row(i, &all[i], k, p, nil))
++	}
++	return nil
++}
++
++// column reads one column of a file of numbers.
++func columnsFrom(file string) (map[string]int, [][]int32, error) {
++	data, err := os.ReadFile(file)
++	if err != nil {
++		return nil, nil, err
++	}
++	at := strings.IndexByte(string(data[:min(len(data), 1<<16)]), 10)
++	var h struct{ Names []string }
++	if err := json.Unmarshal(data[:at], &h); err != nil {
++		return nil, nil, err
++	}
++	index := map[string]int{}
++	for i, n := range h.Names {
++		if _, ok := index[n]; !ok {
++			index[n] = i
++		}
++	}
++	data = data[at+1:]
++	n := len(h.Names)
++	rows := make([][]int32, len(data)/4/n)
++	for i := range rows {
++		rows[i] = make([]int32, n)
++		for j := range rows[i] {
++			rows[i][j] = int32(binary.LittleEndian.Uint32(data[4*(i*n+j):]))
++		}
++	}
++	return index, rows, nil
++}
++
++// touched tells whether a rule can change a picture of which the counts without a limit are known.
++func touched(r *spec.LookRule, at map[string]int, c []int32) bool {
++	g := func(n string) int {
++		i, ok := at[n]
++		if !ok {
++			panic("no count " + n)
++		}
++		return int(c[i])
++	}
++	if r.Cap > 0 && g("mostMostFound") > r.Cap {
++		return true
++	}
++	sum := r.Wall*g("Walls") + r.Opening*g("Openings") + r.Batch*g("n") + r.Piece*g("Pieces") + r.Object*g("Listed") + r.Flat*g("FlatListed") + r.PieceSlope*g("PieceSlopes")
++	sum += r.Later*(g("Shown")+g("Flats")+g("Grates")) + r.Line*g("Lines") + r.Tilt*g("Fills") + r.Side*g("Sides") + r.Seen*g("Seen") + r.Map*g("Maps") + r.Found*g("Found") + r.Texture*g("Textures") + r.Queued*g("Queued") + r.Now*(g("mostWalls")+g("mostOpenings"))
++	sum += (r.Cover*g("Cover")+127)/128 + (r.Broad*g("Broad")+15)/16 + (r.TexCol*g("TexCols")+15)/16 + (r.PutColumn*g("PutColumns")+15)/16 + (r.Compare*g("Compared")+99)/100 + (r.Square*g("Square")+1023)/1024
++	low := r.Hard
++	if r.Soft > 0 && (r.Narrow > 0 || r.Widest) {
++		low = min(low, r.Soft)
++	}
++	return sum >= low
++}
++
++// look compares a picture with the one without a limit.
++func (w *world) look(s *shot, k *spec.Walker, p *spec.Picture, truth []byte, before map[int]int, empty int) []int {
++	px := w.view.W * w.view.H
++	look := make([]int, 0, len(lookNames))
++	d := w.eye.compare(truth, p.Pixels)
++	look = append(look, d.Changed, d.Over5, d.Over10, d.Over20, int(d.E))
++	near, area, n512, n256, big := 1<<30, 0, 0, 0, 0
++	for _, c := range k.CutInfo {
++		if c[1] == 0 {
++			continue
++		}
++		near, area = min(near, c[0]), area+c[2]
++		if c[0] < 1024 {
++			n512++
++			big += b2i(c[2]*100 > px)
++		}
++		n256 += b2i(c[0] < 512)
++	}
++	look = append(look, len(k.CutInfo), near, area, n512, n256, big)
++	seen := columnsOf(k)
++	shown, lost, lost3, lost3near, lostnear, lostwide := 0, 0, 0, 0, 1<<30, 0
++	for n, c := range before {
++		x := &s.l.Objects[n]
++		if x.Flat != nil {
++			continue
++		}
++		shown++
++		if seen[n] == 0 {
++			far := int(math.Hypot(float64(x.X)/8-float64(s.cam.X)/2048, float64(x.Y)/8-float64(s.cam.Y)/2048))
++			lost++
++			lost3 += b2i(c >= 3)
++			lost3near += b2i(c >= 3 && far < 512)
++			lostnear, lostwide = min(lostnear, far), max(lostwide, c)
++		}
++	}
++	look = append(look, shown, lost, lost3, lost3near, lostnear, lostwide)
++	return append(look, 0, 0, 0, 0, 0, unpainted(p)-empty)
++}
++
++func rules(w *world, all []shot, from, file, to string, every int, motion bool) error {
++	data, err := os.ReadFile(file)
++	if err != nil {
++		return err
++	}
++	var tries []Try
++	if err := json.Unmarshal(data, &tries); err != nil {
++		return err
++	}
++	at, rows, err := columnsFrom(from)
++	if err != nil {
++		return err
++	}
++	if len(rows) != len(all) {
++		return fmt.Errorf("%d rows for %d pictures", len(rows), len(all))
++	}
++	files := make([]*bufio.Writer, len(tries))
++	for t := range tries {
++		f, err := os.Create(to + tries[t].Name + ".bin")
++		if err != nil {
++			return err
++		}
++		defer f.Close()
++		files[t] = bufio.NewWriterSize(f, 1<<20)
++		defer files[t].Flush()
++		files[t].Write(header(&tries[t]))
++	}
++	p, q := spec.NewPicture(w.view, w.bank), spec.NewPicture(w.view, w.bank)
++	type memory struct {
++		i       int
++		choices []spec.Choice
++	}
++	last := make([]memory, len(tries))
++	for i := range all {
++		if i%every != 0 {
++			continue
++		}
++		s := &all[i]
++		var truth []byte
++		var before map[int]int
++		empty := 0
++		for t := range tries {
++			r := tries[t].Limits
++			here := touched(r, at, rows[i])
++			after := motion && i > 0 && all[i-1].tour == s.tour && all[i-1].level == s.level && touched(r, at, rows[i-1]) // the last picture may have something left out
++			if !here && !after {
++				continue
++			}
++			if truth == nil {
++				(&Try{}).set()
++				k := w.walker(s)
++				k.Walk(p, s.cam)
++				truth, before, empty = append([]byte(nil), p.Pixels...), columnsOf(k), unpainted(p)
++			}
++			tries[t].set()
++			k := w.walker(s)
++			k.Walk(p, s.cam)
++			look := w.look(s, k, p, truth, before, empty)
++			flips, jump := 0, Diff{}
++			if motion {
++				now := k.Choices
++				if i > 0 && all[i-1].tour == s.tour && all[i-1].level == s.level {
++					if last[t].i != i-1 || last[t].choices == nil {
++						o := w.walker(&all[i-1])
++						o.Walk(q, all[i-1].cam)
++						last[t].choices = o.Choices
++					}
++					byKey := map[int][]spec.Choice{}
++					for _, c := range last[t].choices {
++						byKey[c.Key] = append(byKey[c.Key], c)
++					}
++					for _, c := range now {
++						if o := nearChoice(byKey[c.Key], c); o != nil && o.Cut != c.Cut {
++							flips++
++						}
++					}
++					if flips > 0 {
++						second := w.walker(s)
++						second.Force = forced(last[t].choices, now)
++						second.Walk(q, s.cam)
++						jump = w.eye.compare(q.Pixels, p.Pixels)
++					}
++				}
++				last[t] = memory{i, now}
++			}
++			for j, v := range []int{flips, jump.Changed, jump.Over10, jump.Over20, int(jump.E)} {
++				look[len(look)-6+j] = v
++			}
++			binary.Write(files[t], binary.LittleEndian, row(i, s, k, p, look))
++		}
++	}
++	return nil
++}
++
++// steps ends the walk of some pictures at each moment at which a limit could end it, and writes what the limit knows
++// at that moment (names with "@") and what becomes of the picture.
++func steps(w *world, all []shot, which, to string, low int) error {
++	data, err := os.ReadFile(which)
++	if err != nil {
++		return err
++	}
++	f, err := os.Create(to)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	out := bufio.NewWriterSize(f, 1<<20)
++	defer out.Flush()
++	h := map[string]any{}
++	json.Unmarshal(header(nil), &h)
++	var n []any
++	n = append(n, "picture", "check", "checks", "@n")
++	for _, k := range countNames {
++		n = append(n, "@"+k)
++	}
++	for _, k := range countNames { // only of the batch at work
++		n = append(n, "@@"+k)
++	}
++	h["names"] = append(n, h["names"].([]any)...)
++	b, _ := json.Marshal(h)
++	out.Write(append(b, 10))
++	rule := &Try{Limits: &spec.LookRule{Table: true, Fill: 3, Depth: true}}
++	rough := spec.LookRule{On: true, Wall: 100, Opening: 100, Batch: 200, Piece: 40, Object: 4, Later: 80, Line: 10, Tilt: 10, Cover: 40, Broad: 16}
++	p := spec.NewPicture(w.view, w.bank)
++	for _, x := range strings.Fields(string(data)) {
++		i := number(x)
++		s := &all[i]
++		rule.set()
++		k := w.walker(s)
++		var known [][]int
++		var work []int
++		k.OnCheck = func() {
++			sum := make([]int, 1+len(countNames))
++			sum[0] = len(k.Batches)
++			for b := range k.Batches {
++				for j, v := range numbers(reflect.ValueOf(k.Batches[b])) {
++					sum[1+j] += v
++				}
++			}
++			known = append(known, append(sum, numbers(reflect.ValueOf(k.Batches[len(k.Batches)-1]))...))
++			work = append(work, k.Rough(&rough))
++		}
++		k.Walk(p, s.cam)
++		truth, before, empty := append([]byte(nil), p.Pixels...), columnsOf(k), unpainted(p)
++		for c := range known {
++			if work[c] < low {
++				continue
++			}
++			k := w.walker(s)
++			k.CutAt = c + 1
++			k.Walk(p, s.cam)
++			look := w.look(s, k, p, truth, before, empty)
++			o := []int32{int32(i), int32(c + 1), int32(len(known))}
++			for _, v := range known[c] {
++				o = append(o, int32(v))
++			}
++			binary.Write(out, binary.LittleEndian, append(o, row(i, s, k, p, look)...))
++		}
++	}
++	return nil
++}
++
++func b2i(b bool) int {
++	if b {
++		return 1
++	}
++	return 0
++}
++
++// lists writes the draw lists of some pictures as tests/emu/test_walk.py reads them.
++func lists(w *world, all []shot, file, name, which string) error {
++	data, err := os.ReadFile(file)
++	if err != nil {
++		return err
++	}
++	var tries []Try
++	if err := json.Unmarshal(data, &tries); err != nil {
++		return err
++	}
++	rule := &Try{}
++	for i := range tries {
++		if tries[i].Name == name {
++			rule = &tries[i]
++		}
++	}
++	out := bufio.NewWriterSize(os.Stdout, 1<<20)
++	defer out.Flush()
++	put := func(parts ...any) {
++		for _, x := range parts {
++			if err := binary.Write(out, binary.LittleEndian, x); err != nil {
++				panic(err)
++			}
++		}
++	}
++	textures := w.episode.Store.Data()
++	put([]uint32{build.FirstTexture, uint32(len(textures) / rom.BankSize)}, textures)
++	rule.set()
++	spec.FillPage = 0xA0 // a page that the test ROM has; the clocks are the same
++	p := spec.NewPicture(w.view, w.bank)
++	for _, n := range strings.Split(which, ",") {
++		s := &all[number(n)]
++		k := w.walker(s)
++		k.Walk(p, s.cam)
++		words := spec.Pack(k.List)
++		small := func(r any) (o []uint32) {
++			for _, n := range views.Numbers(r) {
++				o = append(o, uint32(n))
++			}
++			return o
++		}
++		put([]uint32{uint32(s.level), 0, uint32(s.cam.Horizon), uint32(len(words))}, small(k.Work), small(p.Counts), words, p.Pixels)
++	}
++	return nil
++}
++
++func run(a []string) error {
++	if len(a) < 6 {
++		return fmt.Errorf("wrong arguments")
++	}
++	w, err := load(a[1], a[2], a[3])
++	if err != nil {
++		return err
++	}
++	all := w.shots(a[4])
++	switch a[0] {
++	case "check":
++		return check(w, all, a[5], a[6], number(a[7]))
++	case "vary":
++		return vary(w, all, a[5], a[6], number(a[7]), a[8])
++	case "hunt":
++		g, _ := strconv.ParseFloat(a[9], 64)
++		return hunt(w, all, a[2], a[5], a[6], a[7], number(a[8]), g, len(a) > 10 && a[10] == "free")
++	case "print":
++		return printed(all, a[5])
++	case "base":
++		return base(w, all, a[5])
++	case "rules": // BASE RULES OUT EVERY MOTION
++		return rules(w, all, a[5], a[6], a[7], number(a[8]), a[9] == "1")
++	case "steps": // PICTURES OUT LOW
++		return steps(w, all, a[5], a[6], number(a[7]))
++	case "lists":
++		return lists(w, all, a[5], a[6], a[7])
++	}
++	return fmt.Errorf("wrong arguments")
++}
++
++func main() {
++	if err := run(os.Args[1:]); err != nil {
++		fmt.Fprintln(os.Stderr, err)
++		os.Exit(1)
++	}
++}
+--- a/converter/internal/contract/fit/path.go
++++ b/converter/internal/contract/fit/path.go
+@@ -0,0 +1,251 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package main
++
++import (
++	"container/heap"
++	"math"
++	"math/rand"
++	"strconv"
++	"strings"
++
++	"slipway/internal/cells"
++	"slipway/internal/level"
++	"slipway/internal/spec"
++	"slipway/internal/views"
++)
++
++const (
++	unit  = 2048
++	speed = 15 * unit      // a picture: 300 units a second at 20 pictures
++	turn  = 65536 / 4 / 20 // 90 degrees a second
++)
++
++type point struct{ x, y float64 } // 1/2,048 unit
++
++func middle(a, b cells.Point) point { return point{float64(a.X+b.X) * 128, float64(a.Y+b.Y) * 128} }
++
++// passable tells whether someone can go through a side.
++func passable(l *level.Level, p, k int) bool {
++	s := &l.Pieces[p].Sides[k]
++	if s.Next == level.None || s.Kind == level.Wall || s.Blocks {
++		return false
++	}
++	b := l.Pieces[p].Sides[(k+1)%len(l.Pieces[p].Sides)].At
++	if s.Kind == level.Cut {
++		return true
++	}
++	x, y := int(s.At.X+b.X)/2, int(s.At.Y+b.Y)/2
++	r, o := &l.Rooms[l.Pieces[p].Room], &l.Rooms[l.Pieces[s.Next].Room]
++	f, g := r.FloorAt(x, y), o.FloorAt(x, y)
++	c := min(r.CeilingAt(x, y), o.CeilingAt(x, y))
++	return c-max(f, g) >= 44*8 && g-f <= 24*8 && math.Hypot(float64(b.X-s.At.X), float64(b.Y-s.At.Y)) >= 24*8
++}
++
++type step struct{ piece, side int }
++
++type item struct {
++	piece int
++	d     float64
++}
++type queue []item
++
++func (q queue) Len() int           { return len(q) }
++func (q queue) Less(a, b int) bool { return q[a].d < q[b].d }
++func (q queue) Swap(a, b int)      { q[a], q[b] = q[b], q[a] }
++func (q *queue) Push(v any)        { *q = append(*q, v.(item)) }
++func (q *queue) Pop() any          { v := (*q)[len(*q)-1]; *q = (*q)[:len(*q)-1]; return v }
++
++func center(p *level.Piece) (c point) {
++	for _, s := range p.Sides {
++		c.x += float64(s.At.X) * 256 / float64(len(p.Sides))
++		c.y += float64(s.At.Y) * 256 / float64(len(p.Sides))
++	}
++	return c
++}
++
++// way finds the shortest ways from a piece to all others.
++func way(l *level.Level, from int) (dist []float64, back []step) {
++	dist, back = make([]float64, len(l.Pieces)), make([]step, len(l.Pieces))
++	for i := range dist {
++		dist[i] = math.Inf(1)
++	}
++	dist[from] = 0
++	q := &queue{{from, 0}}
++	for q.Len() > 0 {
++		at := heap.Pop(q).(item)
++		if at.d > dist[at.piece] {
++			continue
++		}
++		c := center(&l.Pieces[at.piece])
++		for k, s := range l.Pieces[at.piece].Sides {
++			if !passable(l, at.piece, k) {
++				continue
++			}
++			e := center(&l.Pieces[s.Next])
++			if d := at.d + math.Hypot(e.x-c.x, e.y-c.y); d < dist[s.Next] {
++				dist[s.Next], back[s.Next] = d, step{at.piece, k}
++				heap.Push(q, item{s.Next, d})
++			}
++		}
++	}
++	return dist, back
++}
++
++type goal struct {
++	at   point
++	next int // piece behind it
++}
++
++// route goes to far places one after another. Now and then it stops and looks around.
++func route(l *level.Level, start spec.Camera, v *spec.View, frames int, rnd *rand.Rand) (out []spec.Camera) {
++	piece, at, angle := start.Piece, point{float64(start.X), float64(start.Y)}, float64(start.Angle)
++	z := float64(start.Z)
++	var goals []goal
++	look := 0
++	for len(out) < frames {
++		if len(goals) == 0 {
++			dist, back := way(l, piece)
++			var far []int
++			for i, d := range dist {
++				if d > 200*unit && !math.IsInf(d, 1) {
++					far = append(far, i)
++				}
++			}
++			if len(far) == 0 {
++				return nil
++			}
++			to := far[rnd.Intn(len(far))]
++			goals = []goal{{center(&l.Pieces[to]), to}}
++			for i := to; i != piece; {
++				s := back[i]
++				sides := l.Pieces[s.piece].Sides
++				goals = append([]goal{{middle(sides[s.side].At, sides[(s.side+1)%len(sides)].At), i}}, goals...)
++				i = s.piece
++			}
++			look = 80 // a whole turn
++		}
++		r := &l.Rooms[l.Pieces[piece].Room]
++		x, y := int(at.x)>>8, int(at.y)>>8
++		floor, ceiling := float64(r.FloorAt(x, y))*256, float64(r.CeilingAt(x, y))*256
++		want := math.Min(floor+views.Eye*256, ceiling-views.Head*256)
++		z += math.Max(-20*unit, math.Min(8*unit, want-z))
++		z = math.Max(math.Min(z, ceiling-views.Head*256), floor+4*unit)
++		out = append(out, spec.Camera{X: int64(at.x), Y: int64(at.y), Z: int64(z), Angle: uint16(int64(angle)), Horizon: v.H/2 + 1, Piece: piece})
++		if look > 0 {
++			look--
++			angle += turn
++			continue
++		}
++		// look to where the way goes 150 units from here
++		ahead, from := 150.0*unit, at
++		target := goals[len(goals)-1].at
++		for _, g := range goals {
++			d := math.Hypot(g.at.x-from.x, g.at.y-from.y)
++			if d >= ahead {
++				target = point{from.x + (g.at.x-from.x)*ahead/d, from.y + (g.at.y-from.y)*ahead/d}
++				break
++			}
++			ahead, from = ahead-d, g.at
++		}
++		off := 0.0
++		if math.Hypot(target.x-at.x, target.y-at.y) > unit {
++			off = math.Remainder(math.Atan2(target.y-at.y, target.x-at.x)/(2*math.Pi)*65536-angle, 65536)
++		}
++		angle += math.Max(-turn, math.Min(turn, off))
++		if math.Abs(off) > 65536/6 {
++			continue // first turn, then walk
++		}
++		for left := float64(speed); left > 0 && len(goals) > 0; {
++			d := math.Hypot(goals[0].at.x-at.x, goals[0].at.y-at.y)
++			if d > left {
++				at.x += (goals[0].at.x - at.x) * left / d
++				at.y += (goals[0].at.y - at.y) * left / d
++				break
++			}
++			left -= d
++			at, piece = goals[0].at, goals[0].next
++			goals = goals[1:]
++		}
++	}
++	return out
++}
++
++// forced are the choices of the last picture, and those of this one where there was none.
++func forced(last, now []spec.Choice) map[int][]spec.Choice {
++	out := map[int][]spec.Choice{}
++	for _, c := range last {
++		out[c.Key] = append(out[c.Key], c)
++	}
++	old := len(out)
++	_ = old
++	fresh := map[int][]spec.Choice{}
++	for _, c := range now {
++		if _, ok := out[c.Key]; !ok {
++			fresh[c.Key] = append(fresh[c.Key], c)
++		}
++	}
++	for k, v := range fresh {
++		out[k] = v
++	}
++	return out
++}
++
++func nearChoice(list []spec.Choice, c spec.Choice) *spec.Choice {
++	best, far := -1, 1<<30
++	for i, o := range list {
++		if d := max(o.X0+o.X1-c.X0-c.X1, c.X0+c.X1-o.X0-o.X1); d < far {
++			best, far = i, d
++		}
++	}
++	if best < 0 {
++		return nil
++	}
++	return &list[best]
++}
++
++// heavy is the work of a place from which a busy walk begins.
++var heavy = 7500
++
++type tour struct {
++	level int
++	l     *level.Level
++	cams  []spec.Camera
++}
++
++func (w *world) tours(shapeSeed int64, each, frames int, levels string) (out []tour) {
++	for i, l := range w.episode.Levels {
++		if levels != "" && !strings.Contains(levels, strconv.Itoa(i+1)) {
++			continue
++		}
++		if w.opened {
++			l = views.Opened(l)
++			w.means[l] = w.mean(l)
++		}
++		places := views.NewPlaces(l, shapeSeed)
++		rnd := rand.New(rand.NewSource(shapeSeed))
++		if each < 0 { // from places where there is much to do
++			(&Try{Limits: &spec.LookRule{Wall: 120, Opening: 100, Batch: 100, Object: 4, Piece: 20}}).set()
++			p := spec.NewPicture(w.view, w.bank)
++			walker := &spec.Walker{View: w.view, Level: l, Images: w.images, Means: w.means[l]}
++			for n, tries := 0, 0; n < -each && tries < 3000; tries++ {
++				cam := places.Next(w.view)
++				if walker.Walk(p, cam); walker.Spent < heavy {
++					continue
++				}
++				if cams := route(l, cam, w.view, frames, rnd); cams != nil {
++					out = append(out, tour{i, l, cams})
++					n++
++				}
++			}
++			continue
++		}
++		for n, tries := 0, 0; n < each && tries < 200; tries++ {
++			if cams := route(l, places.Next(w.view), w.view, frames, rnd); cams != nil {
++				out = append(out, tour{i, l, cams})
++				n++
++			}
++		}
++	}
++	return out
++}
+--- a/converter/internal/spec/along_test.go
++++ b/converter/internal/spec/along_test.go
+@@ -0,0 +1,94 @@
++package spec
++
++import (
++	"math"
++	"math/rand"
++	"os"
++	"strconv"
++	"testing"
++
++	"slipway/internal/build"
++	"slipway/internal/level"
++)
++
++// TestAlong looks along sides, from right beside them.
++func TestAlong(t *testing.T) {
++	count, _ := strconv.Atoi(os.Getenv("SLIPWAY_ALONG"))
++	if count == 0 {
++		t.Skip()
++	}
++	noise := make([]byte, 0x8000)
++	for i := range noise {
++		noise[i] = byte(1 + i%64*3 + i/64*7%60)
++	}
++	levels, _ := madeLevels(t)
++	kinds := map[string][]*level.Level{"made": levels}
++	if path := os.Getenv("SLIPWAY_GRP"); path != "" {
++		data, _ := os.ReadFile(path)
++		e, err := build.Convert(data, build.FirstEpisode)
++		if err != nil {
++			t.Fatal(err)
++		}
++		for i := range e.Levels {
++			kinds["real"] = append(kinds["real"], e.Levels[i])
++		}
++	}
++	for _, kind := range []string{"made", "real"} {
++		for _, fix := range []bool{false, true} {
++			FixTop = fix
++			for _, far := range []float64{.01, .03, 1, 10000} {
++				Negative = [5]int{}
++				views, holes, unpainted, changed := 0, 0, 0, [2]int{}
++				for _, l := range kinds[kind] {
++					for _, shape := range []string{"tall", "wide"} {
++						rnd, v := rand.New(rand.NewSource(21)), testView(shape)
++						w := &Walker{View: v, Level: l, Images: make([]Image, 1024)}
++						p := NewPicture(v, func(int) []byte { return noise })
++						for n := 0; n < count; {
++							cam, ok := camera(l, v, rnd)
++							if !ok {
++								continue
++							}
++							sides := l.Pieces[cam.Piece].Sides
++							i := rnd.Intn(len(sides))
++							a, b := sides[i].At, sides[(i+1)%len(sides)].At
++							f := rnd.Float64()
++							x, y := (float64(a.X)+f*float64(b.X-a.X))*256, (float64(a.Y)+f*float64(b.Y-a.Y))*256
++							dx, dy := float64(cam.X)-x, float64(cam.Y)-y
++							g := math.Min(far*2048*rnd.Float64()/math.Hypot(dx, dy), 1)
++							cam.X, cam.Y = int64(math.Round(x+g*dx)), int64(math.Round(y+g*dy))
++							if inside(l, cam) < 0 {
++								continue
++							}
++							angle := math.Atan2(float64(b.Y-a.Y), float64(b.X-a.X)) + float64(rnd.Intn(2))*math.Pi + (rnd.Float64()-.5)*math.Pow(rnd.Float64(), 3)*2
++							cam.Angle = uint16(int(angle / (2 * math.Pi) * 65536))
++							n++
++							FixTop = false
++							w.Walk(p, cam)
++							old := append([]byte(nil), p.Pixels...)
++							FixTop = fix
++							w.Walk(p, cam)
++							other := 0
++							for i := range old {
++								other += b2i(old[i] != p.Pixels[i])
++							}
++							changed[0] += b2i(other > 0)
++							changed[1] += other
++							views++
++							here := 0
++							for _, k := range p.Painted {
++								here += b2i(k == 0)
++							}
++							unpainted += here
++							holes += b2i(here > 0)
++							if here > 0 && fix && holes < 4 {
++								t.Logf("%+v %d inside %d", cam, here, inside(l, cam))
++							}
++						}
++					}
++				}
++				t.Logf("%s, at most %g beside a side, fix %v: %d views, %d with unpainted pixels, %d of them; lines %d, below 0: %d of one column, %d at one end, %d at both; up to %d columns; changed %v", kind, far, fix, views, holes, unpainted, Negative[0], Negative[1], Negative[2], Negative[3], Negative[4], changed)
++			}
++		}
++	}
++}
+--- a/converter/internal/spec/batch.go
++++ b/converter/internal/spec/batch.go
+@@ -0,0 +1,674 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package spec
++
++import (
++	"slices"
++	"slipway/internal/cells"
++	"slipway/internal/level"
++)
++
++// The GSU works on a view in batches: each stage of its code is loaded into the cache once for a batch, and
++// then does its part of the work for all of it. A batch takes the openings that wait, the one found first
++// before all others, and goes on through what it finds behind them. What it finds is drawn when it is
++// complete, so which columns are still open is known as it was when the last batch was drawn.
++//
++// Openings that wait at the same time share no column. So this gives the same picture as going to the nearest
++// opening each time. But what waits when a limit is reached is not the farthest.
++
++// Rules are the numbers of a batch.
++type Rules struct {
++	Sides   int // a batch takes pieces until it sees this many sides that are no cuts
++	Pieces  int // and never more pieces than this
++	Records int // sides in view and flat objects that the later stages work on. A batch ends before a piece
++	// that may need more: one for each of its sides or columns, whatever is less, and one for each flat object
++	Objects int // in the lists of its pieces. A batch ends before a piece that has more, unless it is the first
++	Waiting int // openings that wait at the same time. There are never more than columns
++	List    int // bytes of the commands of a batch, without what they put off. If those of the next side
++	// may not fit, the list is drawn, and the batch goes on with that side
++	Nearest  bool // the waiting opening with the nearest end is taken first, not the oldest one
++	Join     int  // so many of the newest waiting openings are looked through for one into the same piece whose columns touch: 0 = off
++	SkipShut bool // an opening between level rooms that is surely shut is not entered
++	Columns  int  // attack: a batch ends when its sides that are no cuts cover this many columns, counted for each side; 0: no such end
++	Budget   int  // work after which no more pieces are entered, see Price; 0: no end
++}
++
++// Batch are the rules that the GSU follows.
++var Batch = Rules{Sides: 16, Pieces: 32, Records: 48, Objects: 85, Waiting: 128, List: 2048, SkipShut: true, Nearest: true, Join: 128}
++
++// Prices say what each kind of work takes from the budget.
++type Prices struct{ Piece, Wall, Opening, Object, Flat, Slope int }
++
++// Price follows the forecast, where 1 is about 500 clocks of the walk and of the drawing together: a piece that is
++// entered, a wall and an opening in view, an object in the list of such a piece, 8 more if it is flat, and a floor or
++// a ceiling of such a piece that slopes.
++var Price = Prices{Piece: 5, Wall: 30, Opening: 25, Object: 1, Flat: 8, Slope: 10}
++
++const (
++	laterBytes = 6                                                        // of the command that puts something off
++	partBytes  = 2 + 2*9 + 2*(2+2*8) + 2*(2+2*3) + 2*(2+2*6) + laterBytes // of a part of a side at most: Wall, two sloping edges, two sloping planes, two textures
++	putBytes   = 2 + (2 + 2*9) + (2 + 2*8) + (2 + 2*6) + 2                // of what is put off at most: Window, Wall, TopLines, Masked, Next
++)
++
++// opening is where a piece is entered. side is the one of that piece that it leads through, or level.None; from
++// is the number of the piece before it, as they were entered.
++type opening struct {
++	piece, x0, x1, side, from int
++	near                      int64 // the depth of the nearer end of its side, 1/2 unit
++	s0, s1                    int64 // scale at its first and last column, 16.16
++	grate                     bool
++	key                       int
++	age                       int      // attack: number of its arrival
++	seen                      [][2]int // attack: see-through parts
++}
++
++// entered is a piece of a batch.
++type entered struct {
++	opening
++	*level.Piece
++	room   *level.Room
++	planes [2]plane
++	sides  []int  // those in view, from left to right
++	lines  []line // of all sides
++	put    []put  // its objects that are in view, the nearest first
++	number int
++}
++
++// put is something that is put off until the walls are drawn.
++type put struct {
++	number int
++	c      Command
++}
++
++// named is a command that waits to be drawn.
++type named struct {
++	c     Command
++	label int32
++}
++
++// surelyShut tells whether nothing can be seen through an opening between two rooms, whatever it looks like
++// from the place of the viewer: both are level, and nothing is left between the lower ceiling and the
++// higher floor.
++func surelyShut(a, b *level.Room) bool {
++	return Batch.SkipShut && a.Flags&b.Flags&(level.SkyCeiling|level.SkyFloor) == 0 && sloping(a)+sloping(b) == 0 &&
++		min(a.Ceiling, b.Ceiling) <= max(a.Floor, b.Floor)
++}
++
++// Walk draws a view.
++func (w *Walker) Walk(p *Picture, cam Camera) {
++	w.start(p, cam)
++	for len(w.waiting) > 0 && !w.Full {
++		w.Batches = append(w.Batches, Count{})
++		w.now = &w.Batches[len(w.Batches)-1]
++		w.wordsBatch()
++		w.cut = w.cut[:0]
++		batch, over := w.find()
++		for _, e := range batch {
++			if len(e.Objects) > 0 && len(e.sides) > 0 {
++				w.objects(e)
++			}
++		}
++		for _, e := range batch {
++			w.decide(e)
++		}
++		if over < Limits {
++			w.end(w.waiting[0].piece, over)
++		}
++		for i := range w.cut {
++			w.instead(&w.cut[i])
++		}
++		w.draw()
++	}
++	p.DrawLater()
++	w.Spent = w.spent()
++	w.now = &Count{}
++}
++
++func (w *Walker) start(p *Picture, cam Camera) {
++	w.Picture, w.cam, looking = p, cam, cam
++	w.List, w.Size, w.Entered, w.Work, w.Most = nil, 2, 0, Work{}, 0
++	w.Full, w.Reached, w.Gaps, w.LeftOut, w.Later, w.Columns, w.Compared = false, [Limits]bool{}, 0, 0, 0, 0, 0
++	w.drawn, w.pending, w.used, w.Spent, w.Batches, w.now = w.drawn[:0], nil, 2, 0, nil, &Count{}
++	w.sin, w.cos = Sine(cam.Angle), Cosine(cam.Angle)
++	p.Clear(cam.Horizon - 1)
++	w.waiting, w.From = []opening{{piece: cam.Piece, x1: w.View.W, side: level.None, from: -1}}, w.From[:0]
++	w.Looked, w.entered = w.Looked[:0], map[int]bool{}
++	w.Choices = nil
++	w.CutInfo = nil
++	w.waiting[0].key = -1
++	w.lit = literal{}
++	w.Checks = 0
++}
++
++// over tells whether the limit of work is reached when a batch has enough sides. Then all openings that wait are left
++// out in the same batch.
++func (w *Walker) over() bool {
++	if w.OnCheck != nil || w.CutAt > 0 {
++		return w.check()
++	}
++	return Look.On && Look.Hard > 0 && w.Force == nil && w.spent() >= Look.Hard+Look.Extra
++}
++
++// check counts the moments at which a limit can end the walk, for a trial that ends it at each of them.
++func (w *Walker) check() bool {
++	w.Checks++
++	if w.OnCheck != nil {
++		w.OnCheck()
++	}
++	return w.CutAt > 0 && w.Checks >= w.CutAt
++}
++
++// find is the first stage: it enters the pieces of a batch, and finds out which of their sides are in view.
++// over is the limit that ends the view after this batch, or Limits.
++func (w *Walker) find() (batch []*entered, over int) {
++	sides, records, objects := 0, 0, 0
++	round := 0 // openings that wait before the next round of a front end in two stages
++	for len(w.waiting) > 0 && (sides < Batch.Sides && (Batch.Columns == 0 || !w.broad()) || w.over()) {
++		if round == 0 {
++			round = len(w.waiting)
++			w.now.Rounds++
++		}
++		if Rounds {
++			w.bound = max(round-1, 0)
++		}
++		if Batch.Nearest {
++			w.pick()
++		}
++		o := w.waiting[0]
++		w.now.Tested++
++		if !w.Picture.Open(o.x0, o.x1) {
++			w.now.Shut++
++			w.waiting = w.waiting[1:]
++			round--
++			continue
++		}
++		if Look.On {
++			in, over := w.enters(&o)
++			if !in {
++				w.Choices = append(w.Choices, Choice{o.key, o.x0, o.x1, true})
++				w.cut = append(w.cut, o)
++				w.waiting = w.waiting[1:]
++				round--
++				w.now.Cutoff++
++				if over {
++					w.now.CutAtOnce = 1
++				}
++				continue
++			}
++		}
++		p := &w.Level.Pieces[o.piece]
++		if len(batch) == Batch.Pieces {
++			w.now.EndPieces++
++			break
++		}
++		flats := w.flats(p)
++		if records+min(len(p.Sides), o.x1-o.x0)+flats > Batch.Records {
++			if len(batch) == 0 {
++				panic("a piece needs more records than there are") // the converter sees to it
++			}
++			w.now.EndRecords++
++			break
++		}
++		if len(batch) > 0 && objects+len(p.Objects) > Batch.Objects {
++			w.now.EndObjects++
++			break
++		}
++		if w.Entered == MaxEntered && !Look.On {
++			return batch, PieceLimit
++		}
++		if Batch.Budget > 0 && w.Spent >= Batch.Budget {
++			return batch, WorkLimit
++		}
++		w.waiting = w.waiting[1:]
++		round--
++		w.Entered++
++		if Look.On {
++			w.Choices = append(w.Choices, Choice{o.key, o.x0, o.x1, false})
++			if o.grate {
++				w.now.Cover += w.openPixels(o.x0, o.x1, 1<<30)
++			}
++		}
++		if Literal {
++			w.wordsPixels(&o)
++		}
++		e := w.enter(o)
++		w.wordsPiece(e)
++		e.number = len(w.From)
++		w.From, w.Looked = append(w.From, o.from), append(w.Looked, [2]int{len(p.Sides), len(e.sides)})
++		batch = append(batch, e)
++		records, objects = records+flats, objects+len(p.Objects)
++		for _, i := range e.sides {
++			s := &p.Sides[i]
++			if s.Kind != level.Cut {
++				sides++
++			}
++			if s.Kind != level.Cut || len(p.Objects) > 0 {
++				records++ // objects are compared with all sides that are in view
++				w.now.ObjectCuts += b2i(s.Kind == level.Cut)
++			}
++			if s.Next == level.None {
++				continue
++			}
++			if s.Kind != level.Cut && surelyShut(e.room, &w.Level.Rooms[w.Level.Pieces[s.Next].Room]) {
++				w.now.SurelyShut++
++				continue
++			}
++			_, za := w.turned(w.from(p.Sides[i].At))
++			_, zb := w.turned(w.from(p.Sides[(i+1)%len(p.Sides)].At))
++			l := &e.lines[i]
++			within := func(s int64) int64 { return min(max(s, MinScale<<16), MaxScale<<16) }
++			s0, s1 := within(l.scale(l.x0)), within(l.scale(l.x1-1))
++			if w.join(s.Next, l.x0, l.x1) {
++				if j := w.joined; j.x0 == l.x0 {
++					j.s0 = s0
++				} else {
++					j.s1 = s1
++				}
++				w.joined.grate = w.joined.grate || s.Kind == level.Grate
++				if Vary == varyJoinNear {
++					w.joined.near = min(w.joined.near, min(za, zb)>>16)
++				}
++				if Vary == varyJoinCounts {
++					w.lit.sum += 48
++				}
++				if s.Kind == level.Grate {
++					w.joined.seen = append(w.joined.seen, [2]int{l.x0, l.x1})
++				}
++				continue
++			}
++			w.now.Queued++
++			if Vary == varyDropEarly && !w.Picture.Open(l.x0, l.x1) {
++				continue
++			}
++			w.lit.sum += 48
++			w.lit.ages++
++			w.waiting = append(w.waiting, opening{s.Next, l.x0, l.x1, w.partner(o.piece, i), e.number, hold(wNear, min(za, zb)>>16), s0, s1, s.Kind == level.Grate, o.piece*32 + i, w.lit.ages, nil})
++		}
++		w.Most = max(w.Most, len(w.waiting))
++	}
++	// One that was picked but not entered takes its place again.
++	slices.SortFunc(w.waiting, func(a, b opening) int { return a.age - b.age })
++	w.now.Records = records
++	return batch, Limits
++}
++
++// Rounds is for counting only: a front end in two stages can join no opening of the round at work.
++var Rounds bool
++
++// broad tells whether the sides of the batch have as many columns as a batch may have.
++func (w *Walker) broad() bool {
++	if Literal {
++		return w.lit.columns >= 512
++	}
++	return w.now.Broad >= Batch.Columns
++}
++
++// pick puts the waiting opening with the nearest end first; of two equal ones the older one.
++func (w *Walker) pick() {
++	if Literal {
++		w.pickLiteral()
++		return
++	}
++	best := 0
++	widest := Look.On && Look.Widest && w.Force == nil && w.spent() >= Look.Soft
++	for i := range w.waiting {
++		w.now.PickRead++
++		if widest {
++			a, b := &w.waiting[i], &w.waiting[best]
++			if n := a.x1 - a.x0 - b.x1 + b.x0; n > 0 {
++				best = i
++			}
++			continue
++		}
++		a, b := &w.waiting[i], &w.waiting[best]
++		if a.near < b.near {
++			best = i
++		}
++	}
++	o := w.waiting[best]
++	copy(w.waiting[1:best+1], w.waiting[:best])
++	w.waiting[0] = o
++}
++
++// join widens an opening into a piece that waits already, if the columns of another one into it touch it. The columns
++// belong to nobody else, and what stands before the piece in them is drawn before the piece is entered.
++func (w *Walker) join(piece, x0, x1 int) bool {
++	if Literal {
++		return w.joinLiteral(piece, x0, x1)
++	}
++	for i := len(w.waiting) - 1; i >= 0; i-- { // the younger ones come last
++		o := &w.waiting[i]
++		w.now.JoinRead++
++		if o.piece == piece && (o.x1 == x0 || o.x0 == x1) {
++			w.now.Joined++
++			o.x0, o.x1 = min(o.x0, x0), max(o.x1, x1)
++			w.joined = o
++			return true
++		}
++	}
++	return false
++}
++
++// flats is how many of the objects of a piece are flat.
++func (w *Walker) flats(p *level.Piece) (n int) {
++	for _, k := range p.Objects {
++		n += b2i(w.Level.Objects[k].Flat != nil)
++	}
++	return n
++}
++
++// enter looks for the sides of a piece that are in view through an opening.
++func (w *Walker) enter(o opening) *entered {
++	p := &w.Level.Pieces[o.piece]
++	room := &w.Level.Rooms[p.Room]
++	e := &entered{opening: o, Piece: p, room: room, planes: [2]plane{w.plane(room, true), w.plane(room, false)}}
++	n := len(p.Sides)
++	corner := func(i int) cells.Point { return p.Sides[i%n].At }
++	// The sides that are seen from inside follow each other, from left to right in the picture. So
++	// each begins where the one before it ends, whatever rounding does.
++	e.lines = make([]line, n)
++	front := make([]bool, n)
++	for i := range n {
++		e.lines[i], front[i] = w.project(corner(i), corner(i+1), w.Entered == 1)
++	}
++	left := 0
++	for left < n-1 && !(front[left] && (e.lines[left].behind || !front[(left+n-1)%n])) {
++		left++
++	}
++	at := o.x0
++	for k := range n {
++		i := (left + k) % n
++		if front[i] && at < o.x1 {
++			w.now.Turned++
++		}
++		if x1 := min(e.lines[i].x1, o.x1); front[i] && x1 > at {
++			e.lines[i].x0, e.lines[i].x1 = at, x1
++			at = x1
++			e.sides = append(e.sides, i)
++		}
++	}
++	if len(e.sides) > 0 {
++		e.lines[e.sides[len(e.sides)-1]].x1 = o.x1
++	}
++	for _, i := range e.sides {
++		w.measure(&e.lines[i], corner(i), corner(i+1))
++	}
++	w.count(e, n)
++	w.ways(e, front)
++	if w.entered[o.piece] {
++		w.now.Again++
++		w.now.AgainListed += len(p.Objects)
++	}
++	w.entered[o.piece] = true
++	for i := range n {
++		w.now.FarCorners += b2i(w.from(corner(i)).half)
++	}
++	for _, i := range e.sides {
++		w.now.FarSides += b2i(w.from(corner(i)).half || w.from(corner(i+1)).half)
++	}
++	return e
++}
++
++// partner is the side on which one comes out if one goes through a side.
++func (w *Walker) partner(piece, side int) int {
++	p := &w.Level.Pieces[piece]
++	a, b, next := p.Sides[side].At, p.Sides[(side+1)%len(p.Sides)].At, p.Sides[side].Next
++	q := &w.Level.Pieces[next]
++	for k := range q.Sides {
++		if q.Sides[k].At == b && q.Sides[(k+1)%len(q.Sides)].At == a {
++			return k
++		}
++	}
++	return level.None
++}
++
++// ways counts how many sides a loop reads until all columns are filled: one that begins at the first side, and one that
++// begins behind the side through which the piece was entered.
++func (w *Walker) ways(e *entered, front []bool) {
++	n := len(front)
++	last := level.None
++	if len(e.sides) > 0 {
++		last = e.sides[len(e.sides)-1]
++	}
++	c := w.now
++	back := false
++	for i := 0; i < 2*n; i++ {
++		c.Read++
++		if k := i % n; !front[k] {
++			back = true
++		} else if back || n == 0 {
++			if e.lines[k].x1 <= e.lines[k].x0 && k != last {
++				c.BesideRead++
++			}
++			if k == last {
++				break
++			}
++		}
++		if i == n-1 && !back { // the viewer is inside
++			break
++		}
++	}
++	if e.side == level.None {
++		c.ReadEntry += n
++		c.ReadFirst += n
++		c.ReadLong += n
++		return
++	}
++	for i := 1; i <= n; i++ {
++		c.ReadEntry++
++		k := (e.side + i) % n
++		if front[k] && e.lines[k].x1 <= e.lines[k].x0 {
++			c.BesideEntry++
++		}
++		if k == last {
++			break
++		}
++	}
++	if len(e.sides) > 0 {
++		// where the ring begins is free: here behind its longest side that leads on
++		far := func(from, to int) int { return (to - from + n) % n }
++		reads := func(start int) int {
++			first := e.sides[0]
++			return far(start, first) + far(first, last) + 1
++		}
++		long, start := int64(0), 0
++		for k := range e.Sides {
++			d := e.Sides[(k+1)%n].At
++			x, y := d.X-e.Sides[k].At.X, d.Y-e.Sides[k].At.Y
++			if m := x*x + y*y; e.Sides[k].Next != level.None && m > long {
++				long, start = m, (k+1)%n
++			}
++		}
++		c.ReadFirst += reads(0)
++		c.ReadLong += reads(start)
++	}
++	c.ViaCut += b2i(e.Sides[e.side].Kind == level.Cut)
++	c.NarrowPieces += b2i(e.x1-e.x0 < 3)
++}
++
++// count notes what a piece costs.
++func (w *Walker) count(e *entered, sides int) {
++	w.Work.Pieces++
++	w.Work.Sides += sides
++	w.Work.Seen += len(e.sides)
++	w.Work.Slopes += sloping(e.room)
++	c := w.now
++	c.Pieces++
++	c.Sides += sides
++	c.Seen += len(e.sides)
++	c.Listed += len(e.Objects)
++	c.Square += len(e.Objects) * len(e.Objects)
++	c.MostListed = max(c.MostListed, len(e.Objects))
++	c.FlatListed += w.flats(e.Piece)
++	c.PieceSlopes += sloping(e.room)
++	w.Spent += Price.Piece + Price.Object*len(e.Objects) + Price.Flat*w.flats(e.Piece) + Price.Slope*sloping(e.room)
++	c.see(e.Room, e.room)
++	for _, i := range e.sides {
++		s := &e.Sides[i]
++		if s.Next != level.None {
++			n := w.Level.Pieces[s.Next].Room
++			c.see(n, &w.Level.Rooms[n])
++		}
++		if e.lines[i].x1-e.lines[i].x0 == 1 {
++			c.Narrow++
++		}
++		if !w.Picture.Open(e.lines[i].x0, e.lines[i].x1) {
++			c.Hidden++
++		}
++		if s.Kind != level.Cut {
++			c.Broad += e.lines[i].x1 - e.lines[i].x0
++		}
++		switch s.Kind {
++		case level.Cut:
++			c.Cuts++
++		case level.Wall:
++			c.Walls++
++			w.Spent += Price.Wall
++		default:
++			c.Openings++
++			w.Spent += Price.Opening
++		}
++	}
++}
++
++// decide puts the objects and the sides of a piece into the list.
++func (w *Walker) decide(e *entered) {
++	w.Deciding = e.number
++	if len(e.sides) == 0 { // rounding left none
++		w.Gaps++
++		w.need(fillBytes)
++		w.label(e.piece, level.None, Floor)
++		w.dark(e.piece, e.x0, e.x1)
++		return
++	}
++	for _, t := range e.put {
++		w.need(laterBytes)
++		w.label(t.number, level.None, Sprite)
++		w.add(t.c)
++	}
++	for _, i := range e.sides {
++		if e.Sides[i].Kind != level.Cut {
++			w.side(e, i)
++		}
++	}
++}
++
++// need draws the list if it has no room for so many bytes more.
++func (w *Walker) need(bytes int) {
++	if Batch.List > 0 && w.used+bytes > Batch.List {
++		w.now.Full++
++		w.draw()
++	}
++}
++
++// add puts commands into the list.
++func (w *Walker) add(list ...Command) {
++	w.Size += Bytes(list) - 2
++	w.List = append(w.List, list...)
++	for _, c := range list {
++		w.wordsCommand(&c)
++		w.used += 2 + 2*Words[c.Op]
++		w.now.WallBytes += 2 + 2*Words[c.Op]
++		w.pending = append(w.pending, named{c, w.Picture.Label})
++	}
++	w.now.MostBytes = max(w.now.MostBytes, w.used)
++}
++
++// draw draws the list, and begins a new one.
++func (w *Walker) draw() {
++	for i := range w.pending {
++		w.Picture.Label = w.pending[i].label
++		w.Picture.Run(&w.pending[i].c)
++	}
++	w.pending, w.used = w.pending[:0], 2
++	w.now.Draws++
++}
++
++// Count is what each stage has to do in a batch.
++type Count struct {
++	Rounds     int // times that a front end in two stages would go through what waits
++	Tested     int // openings that waited
++	Shut       int // no column of them was open any more
++	Pieces     int
++	Sides      int
++	Turned     int // corners that are turned
++	Seen       int // sides in view
++	Cuts       int // of them
++	Walls      int
++	Openings   int
++	SurelyShut int // openings that are not entered
++	Records    int
++	EndPieces  int // 1 if this limit has ended the batch
++	EndRecords int
++	EndObjects int
++	Hidden     int // sides in view whose columns were all shut
++	Narrow     int // sides in view of one column
++	Listed     int // objects in the lists of the pieces
++	Found      int // of them in view
++	FoundFlat  int
++	NotHome    int // that face the viewer and stand in another piece
++	Dropped    int // found, but nothing of them put off
++	Compared   int
++	Shown      int // put off: pictures that face the viewer
++	Flats      int // parts of flat ones
++	Grates     int // see-through walls
++	MostPut    int // bytes of what was put off at once
++	Slopes     int // different planes that slope in the rooms that are entered or looked at
++	Searched   int // columns at which a side is cut into parts
++	Steps      int // columns looked at for this
++	Parts      int
++	Extra      int // parts beyond the first one of their side
++	MostParts  int // of a side
++	Large      int // parts that are drawn larger
++	Illegal    int
++	Heads      int // parts with commands
++	Textured   int // of them with a texture
++	Level      int // commands with level edges
++	Lines      int // with sloping edges
++	Limited    int // lines with an end that is too far off
++	Fills      int // sloping planes that are filled
++	Textures   int // in the wall list
++	Maps       int // textures laid on a line, those of flat objects and see-through walls, too
++	WallBytes  int
++	MostBytes  int // in the list at the same time
++	Draws      int
++	Full       int // times that the list was full
++	FarCorners int // more than 4,095 units away
++	FarPieces  int // pieces with such a corner
++	FarSides   int // sides in view with one
++	ObjectCuts int // cuts that need a record because of objects
++
++	// for the thoughts about what makes the first stage dear
++	Read                                                                              int // sides read, if a loop begins at the first one
++	ReadEntry                                                                         int // the same if it begins behind the side through which the piece was entered
++	ReadFirst                                                                         int // the same, if the loop knows the first side in view when it sees it
++	ReadLong                                                                          int // and if the ring begins behind the longest side that leads on
++	BesideRead                                                                        int // of them: seen from the front, but not in the columns of the opening
++	BesideEntry                                                                       int
++	ViaCut                                                                            int // pieces entered through a cut
++	NarrowPieces                                                                      int // entered through less than 3 columns
++	Again                                                                             int // entered once more in the same view
++	Joined                                                                            int // openings that only widened one that waits already
++	PickRead                                                                          int // waiting openings that were compared to find the next one
++	JoinRead                                                                          int // waiting openings that were compared for it
++	AgainListed                                                                       int // objects in the lists of pieces that are entered once more
++	Broad, PutColumns                                                                 int
++	FlatListed, PieceSlopes, Cutoff, CutAtOnce, Filled, FillTilts, Area, Cover, Asked int
++	Square                                                                            int // n x n for each piece that lists n objects
++	MostListed, MostFound                                                             int // of a piece
++	Queued                                                                            int // openings that begin to wait
++	TexCols                                                                           int // columns of the textures in the wall list
++	EdgeCols                                                                          int // columns of the commands with edges
++
++	rooms map[int]bool
++}
++
++func (c *Count) see(n int, r *level.Room) {
++	if c.rooms == nil {
++		c.rooms = map[int]bool{}
++	}
++	if !c.rooms[n] {
++		c.rooms[n] = true
++		c.Slopes += sloping(r)
++	}
++}
+--- a/converter/internal/spec/draw.go
++++ b/converter/internal/spec/draw.go
+@@ -173,6 +173,14 @@
+ 	Later, LaterColumns, SpriteColumns, SpritePixels                 int
+ }
+ 
++// Extra is more about the work of a list, for a better estimate of its clocks.
++type Extra struct {
++	Textures, EmptyColumns, FillEmpty                                                 int
++	MaskedTextures, MaskedColumns, MaskedPixels, MaskedSeen, MaskedRepeats, ThingTops int
++	FlippedColumns, FlippedPixels, NearColumns                                        int
++	Sprites, SpriteEmpty, SpriteSeen                                                  int
++}
++
+ type span struct{ from, to int }
+ 
+ type saved struct {
+@@ -188,6 +196,7 @@
+ 	Pixels  []byte // row 1 first, W bytes each
+ 	Painted []byte // how often walls, floors and ceilings drew each pixel
+ 	Counts  Counts
++	Extra   Extra
+ 	Horizon int     // row, counted from 1
+ 	Label   int32   // if Labels is not nil, every pixel of a wall, floor or ceiling gets the
+ 	Labels  []int32 // label that was set when it was drawn
+@@ -211,7 +220,7 @@
+ func (p *Picture) Clear(horizon int) {
+ 	p.Horizon = horizon + 1
+ 	p.Pixels, p.Painted = make([]byte, p.W*p.H), make([]byte, p.W*p.H)
+-	p.Counts = Counts{}
++	p.Counts, p.Extra = Counts{}, Extra{}
+ 	p.top, p.bottom = make([]int, p.W), make([]int, p.W)
+ 	for x := range p.W {
+ 		p.top[x], p.bottom[x] = 1, p.H+1
+@@ -366,11 +375,13 @@
+ 		second[i] = p.Horizon - high(int(w[1]), p.s[i])
+ 	}
+ 	p.Counts.FlatColumns += p.n
++	p.Extra.ThingTops += b2i(p.window != nil) * p.n
+ 	p.cut(first, second, [3]Op(parts))
+ }
+ 
+ func (p *Picture) lines(w []uint16, parts ...Op) {
+ 	p.Counts.LineColumns += p.n
++	p.Extra.ThingTops += b2i(p.window != nil) * p.n
+ 	p.cut(steps(w, p.n), steps(w[4:], p.n), [3]Op(parts))
+ }
+ 
+@@ -379,11 +390,20 @@
+ 	p.Counts.Fills++
+ 	page := int(word>>8) - pageBase
+ 	for i, r := range p.rows[part] {
++		if word>>8 == FlatPage {
++			page = 0
++		}
+ 		at := gradientAt + (page^i&1)*256 + ((start+i*step)&0xFFFF)>>8
+ 		p.Counts.FillColumns++
+ 		p.Counts.FillPixels += r.to - r.from
++		p.Extra.FillEmpty += b2i(r.to == r.from)
+ 		for y := r.from; y < r.to; y++ {
+ 			k := (y-1)*p.W + p.x0 + i
++			if word>>8 == FlatPage {
++				p.Pixels[k] = 15 - byte(word)
++				p.mark(k)
++				continue
++			}
+ 			p.Pixels[k] = p.Tables[at+y] - byte(word)
+ 			p.mark(k)
+ 		}
+@@ -393,10 +413,21 @@
+ func (p *Picture) texture(rows []span, w []uint16, masked, flipped bool) {
+ 	light, vh, scale, perTexel, tex := int(w[0]), int(w[1]), int(w[2]), int(w[3]), int(w[4])
+ 	bank := p.bank(tex & 0x7F)
++	x := &p.Extra
++	x.Textures++
++	x.MaskedTextures += b2i(masked)
+ 	for i, r := range rows {
+ 		if r.from == r.to {
++			x.EmptyColumns++
+ 			continue
+ 		}
++		if masked {
++			x.MaskedColumns++
++			x.MaskedPixels += r.to - r.from
++		} else if flipped {
++			x.FlippedColumns++
++			x.FlippedPixels += r.to - r.from
++		}
+ 		p.Counts.WallColumns++
+ 		p.Counts.WallPixels += r.to - r.from
+ 		s, u := p.s[i], p.u[i]
+@@ -405,6 +436,7 @@
+ 			p.large(i, r, s, u, light, vh, scale, perTexel, tex, bank)
+ 			continue
+ 		}
++		x.NearColumns += b2i(near)
+ 		var d int // depth, for the shade
+ 		if near {
+ 			d = p.reciprocal(s >> 3)
+@@ -429,6 +461,7 @@
+ 			for j := range m {
+ 				texel := int(bank[page|((at+step*j)&0xFFFF)>>8])
+ 				if !masked || texel >= shade {
++					x.MaskedSeen += b2i(masked)
+ 					p.Pixels[(y-1+j)*p.W+p.x0+i] = byte(texel - shade)
+ 					if masked && p.Things != nil {
+ 						p.Things[(y-1+j)*p.W+p.x0+i] = p.Label
+@@ -444,6 +477,7 @@
+ 			until = high(int(int16(left))>>2+0x4000, repeat) + 1
+ 			if y < r.to {
+ 				p.Counts.WallRepeats++
++				x.MaskedRepeats += b2i(masked)
+ 			}
+ 		}
+ 		if !masked {
+@@ -489,8 +523,10 @@
+ 	top := int(int16(p.Horizon - high(int(w[0]), s)))
+ 	bottom := int(int16(p.Horizon - high(int(w[1]), s)))
+ 	page, row, shade, bank := int(w[6]&0x7000), int(w[6]&0x3F), int(w[7]&0xFF), p.bank(int(w[7]>>8))
++	p.Extra.Sprites++
+ 	for i := range p.window.top {
+ 		a, b := max(p.window.top[i], top), min(p.window.bottom[i], bottom)
++		p.Extra.SpriteEmpty += b2i(a >= b)
+ 		col := u >> 8 << 6
+ 		u = (u + du) & 0xFFFF
+ 		p.Counts.SpriteColumns++
+@@ -502,6 +538,7 @@
+ 		for y := a; y < b; y++ {
+ 			texel := int(bank[(col|page)&0x7F00|at&0xFFFF>>8])
+ 			if texel >= shade {
++				p.Extra.SpriteSeen++
+ 				p.Pixels[(y-1)*p.W+p.window.x0+i] = byte(texel - shade)
+ 				if p.Things != nil {
+ 					p.Things[(y-1)*p.W+p.window.x0+i] = p.Label
+--- a/converter/internal/spec/enter.go
++++ b/converter/internal/spec/enter.go
+@@ -15,57 +15,6 @@
+ // The smallest scale that a texture can have, in 1/16,384.
+ const minTexels = 2048
+ 
+-// enter draws what is seen of a piece through an opening.
+-func (w *Walker) enter(o opening) {
+-	p := &w.Level.Pieces[o.piece]
+-	room := &w.Level.Rooms[p.Room]
+-	planes := [2]plane{w.plane(room, true), w.plane(room, false)}
+-	// The sides that are seen from inside follow each other, from left to right in the picture. So
+-	// each begins where the one before it ends, whatever rounding does.
+-	lines := make([]line, len(p.Sides))
+-	front := make([]bool, len(p.Sides))
+-	for i := range p.Sides {
+-		lines[i], front[i] = w.project(p.Sides[i].At, p.Sides[(i+1)%len(p.Sides)].At, w.Entered == 1)
+-	}
+-	n := len(p.Sides)
+-	left := 0
+-	for left < n-1 && !(front[left] && (lines[left].behind || !front[(left+n-1)%n])) {
+-		left++
+-	}
+-	var sides []int
+-	at := o.x0
+-	for k := range n {
+-		i := (left + k) % n
+-		if x1 := min(lines[i].x1, o.x1); front[i] && x1 > at {
+-			lines[i].x0, lines[i].x1 = at, x1
+-			at = x1
+-			sides = append(sides, i)
+-		}
+-	}
+-	if len(sides) == 0 {
+-		w.Gaps++
+-		if !w.fits(fillBytes) {
+-			w.end(o.piece, ListLimit)
+-			return
+-		}
+-		w.label(o.piece, level.None, Floor)
+-		w.dark(o.piece, o.x0, o.x1)
+-		return
+-	}
+-	lines[sides[len(sides)-1]].x1 = o.x1
+-	w.Work.Pieces++
+-	w.Work.Sides += n
+-	w.Work.Seen += len(sides)
+-	w.Work.Slopes += sloping(room)
+-	w.objects(p, room, &planes, o, sides, lines)
+-	for _, i := range sides {
+-		if w.Full {
+-			return
+-		}
+-		w.side(o.piece, i, &lines[i], room, &planes)
+-	}
+-}
+-
+ // sloping is how many of the planes of a room slope.
+ func sloping(r *level.Room) (n int) {
+ 	if r.FloorSlope != nil {
+@@ -89,7 +38,7 @@
+ 
+ // span describes some columns of a line. near is how much larger it may be drawn; see closest.
+ func (w *Walker) span(l *line, x0, x1, near int) part {
+-	t := part{line: l, x0: x0, x1: x1, legal: true, s0: l.scale(x0).at(16), s1: l.scale(x1 - 1).at(16)}
++	t := part{line: l, x0: x0, x1: x1, legal: true, s0: l.scale(x0), s1: l.scale(x1 - 1)}
+ 	if t.s0 <= 0 || t.s1 <= 0 { // rounding gave the line a column in which it is behind the viewer
+ 		t.legal, t.s0, t.s1 = false, MaxScale<<16, MaxScale<<16
+ 		return t
+@@ -104,14 +53,11 @@
+ 		t.s1 = t.s0
+ 		return t
+ 	}
+-	t.step = l.k.times(norm(l.dn)).at(16 - t.near)
+-	// The last column must not leave the range by rounding, so the step is rounded towards 0.
+-	if end := t.s0 + t.step*int64(x1-1-x0); end != within(end) {
+-		if way := within(end) - t.s0; way < 0 {
+-			t.step = -w.steps(-way, x1-x0)
+-		} else {
+-			t.step = w.steps(way, x1-x0)
+-		}
++	hold(wPart, t.s0)
++	hold(wPart, t.s1)
++	t.step = shifted(l.ds, 16-l.bits-t.near)
++	if x1-x0 > 1 { // otherwise nobody uses it
++		hold(wPart, t.step)
+ 	}
+ 	return t
+ }
+@@ -139,10 +85,9 @@
+ func (w *Walker) cuts(l *line, near int) []int {
+ 	out := []int{l.x0, l.x1}
+ 	for _, limit := range []int64{MinScale, MaxScale, MaxScale << near} {
+-		// where k x (n + c x dn) = limit
+-		s0, s1 := l.scale(l.x0).at(16)>>16, l.scale(l.x1-1).at(16)>>16
++		s0, s1 := l.scale(l.x0)>>16, l.scale(l.x1-1)>>16
+ 		if (s0 < limit) != (s1 < limit) {
+-			out = append(out, w.where(l, func(c int) bool { return (l.scale(c).at(16)>>16 < limit) == (s0 < limit) }))
++			out = append(out, w.where(l, func(c int) bool { return (l.scale(c)>>16 < limit) == (s0 < limit) }))
+ 		}
+ 	}
+ 	slices.Sort(out)
+@@ -152,7 +97,9 @@
+ // where returns the first column in which something that holds at the first one no longer does.
+ func (w *Walker) where(l *line, holds func(int) bool) int {
+ 	low, high := l.x0, l.x1-1
++	w.now.Searched++
+ 	for high-low > 1 {
++		w.now.Steps++
+ 		if c := (low + high) / 2; holds(c) {
+ 			low = c
+ 		} else {
+@@ -162,17 +109,18 @@
+ 	return high
+ }
+ 
+-func (w *Walker) side(piece, side int, l *line, room *level.Room, planes *[2]plane) {
+-	s := &w.Level.Pieces[piece].Sides[side]
++// side draws a side that is in view.
++func (w *Walker) side(e *entered, side int) {
++	s, l, planes := &e.Sides[side], &e.lines[side], &e.planes
+ 	var next *neighbour
+ 	near := closest(s.Look...)
+ 	cuts := w.cuts(l, near)
+ 	if s.Next != level.None {
+-		next = w.look(piece, side, room, planes)
++		next = w.look(e.piece, side, e.room, planes)
+ 		beyond := &next.edges
+ 		// The floor or the ceiling beyond can be higher than this floor at one end and lower at the other.
+ 		for k := range beyond {
+-			higher := func(c int) bool { return beyond[k].rowAt(l, c) > planes[1].rowAt(l, c) }
++			higher := func(c int) bool { return beyond[k].over(&planes[1], l, c) }
+ 			if first := higher(l.x0); first != higher(l.x1-1) {
+ 				cuts = append(cuts, w.where(l, func(c int) bool { return higher(c) == first }))
+ 			}
+@@ -180,19 +128,18 @@
+ 		slices.Sort(cuts)
+ 		cuts = slices.Compact(cuts)
+ 	}
++	w.now.Extra += len(cuts) - 2
++	w.now.MostParts = max(w.now.MostParts, len(cuts)-1)
++	w.need((len(cuts) - 1) * partBytes)
+ 	for i := range len(cuts) - 1 {
+-		if w.Full {
+-			return
+-		}
+ 		if !w.Picture.Open(cuts[i], cuts[i+1]) {
+ 			continue
+ 		}
+ 		t := w.span(l, cuts[i], cuts[i+1], near)
+-		w.emit(piece, side, &t, room, planes, next)
+-	}
+-	// Each opening that waits has columns of its own, so there are never more than columns.
+-	if next != nil && !w.Full && w.Picture.Open(l.x0, l.x1) {
+-		w.waiting = append(w.waiting, opening{s.Next, l.x0, l.x1, max(l.scale(l.x0).at(16), l.scale(l.x1-1).at(16))})
++		w.now.Parts++
++		w.now.Large += b2i(t.near > 0)
++		w.now.Illegal += b2i(!t.legal)
++		w.emit(e.piece, side, &t, e.room, planes, next)
+ 	}
+ }
+ 
+@@ -202,6 +149,7 @@
+ 	planes [2]plane
+ 	edges  [2]plane // the planes that say where the opening ends
+ 	goesOn [2]bool  // it is the same plane on both sides
++	shut   bool     // nothing is seen through the opening, and it is not entered
+ }
+ 
+ // look describes what is on the other side. Planes that nearly meet are made to meet there. Between two
+@@ -212,7 +160,8 @@
+ 	other := &w.Level.Rooms[w.Level.Pieces[sides[side].Next].Room]
+ 	w.Work.Openings++
+ 	w.Work.Slopes += sloping(other)
+-	n := &neighbour{Room: other, planes: [2]plane{w.plane(other, true), w.plane(other, false)}}
++	n := &neighbour{Room: other, planes: [2]plane{w.plane(other, true), w.plane(other, false)},
++		shut: surelyShut(room, other)}
+ 	n.edges = n.planes
+ 	for k, sky := range []uint8{level.SkyCeiling, level.SkyFloor} {
+ 		if room.Flags&other.Flags&sky != 0 {
+@@ -245,7 +194,8 @@
+ 	if s == nil {
+ 		return int64(stored) << 8
+ 	}
+-	return int64(stored)<<8 + ((p.X-int64(s.X))*int64(s.East)+(p.Y-int64(s.Y))*int64(s.North))>>4
++	x, y := hold(wMeetCorner, p.X-int64(s.X)), hold(wMeetCorner, p.Y-int64(s.Y))
++	return int64(stored)<<8 + hold(wMeet, x*int64(s.East)+y*int64(s.North))>>4
+ }
+ 
+ func (w *Walker) emit(piece, side int, t *part, room *level.Room, planes *[2]plane, next *neighbour) {
+@@ -258,20 +208,24 @@
+ 	if next != nil {
+ 		other, top, bottom = next.Room, &next.edges[0], &next.edges[1]
+ 		openAbove, openBelow := room.Flags&other.Flags&level.SkyCeiling != 0, room.Flags&other.Flags&level.SkyFloor != 0
+-		above = top.rowAt(t.line, t.x0) < ceiling.rowAt(t.line, t.x0) || top.rowAt(t.line, t.x1-1) < ceiling.rowAt(t.line, t.x1-1)
++		above = ceiling.over(top, t.line, t.x0) || ceiling.over(top, t.line, t.x1-1)
++		if FixTop && !above {
++			top = ceiling
++		}
+ 		middle := (t.x0 + t.x1 - 1) / 2
+-		if !openBelow && top.rowAt(t.line, middle) < floor.rowAt(t.line, middle) {
++		if !openBelow && floor.over(top, t.line, middle) {
+ 			top = floor // the room beyond lies below this one
+ 		}
+-		if below = bottom.rowAt(t.line, middle) > floor.rowAt(t.line, middle); !below {
++		if below = bottom.over(floor, t.line, middle); !below {
+ 			bottom = floor
+ 		}
+-		// Where the same plane goes on, the next piece fills it. Between two skies it always does.
+-		grate := s.Kind == level.Grate
+-		if openAbove || !grate && next.goesOn[0] && slices.Equal(ceilingWords, w.words(&next.planes[0], true, other.Light, t.x0)) {
++		// Where the same plane goes on, the next piece fills it. Between two skies it always does. But a piece that
++		// is not entered fills nothing.
++		ends := s.Kind == level.Grate || next.shut
++		if openAbove || !ends && next.goesOn[0] && slices.Equal(ceilingWords, w.words(&next.planes[0], true, other.Light, t.x0)) {
+ 			ceilingWords = nil
+ 		}
+-		if openBelow || !grate && next.goesOn[1] && slices.Equal(floorWords, w.words(&next.planes[1], false, other.Light, t.x0)) {
++		if openBelow || !ends && next.goesOn[1] && slices.Equal(floorWords, w.words(&next.planes[1], false, other.Light, t.x0)) {
+ 			floorWords = nil
+ 		}
+ 	}
+@@ -296,9 +250,14 @@
+ 		floorWords = w.words(floor, false, room.Light, t.x0)
+ 	}
+ 	flat := false
++	// Nothing fills a gap in an opening that is shut, so both its edges are rounded alike.
++	lines := FixShut && next != nil && next.shut && (w.flat(t, upper, top, Top) == nil || w.flat(t, bottom, lower, Bottom) == nil)
+ 	edges := func(op Op, first, second *plane) {
+-		for _, c := range w.edges(t, op, first, second) {
++		for _, c := range w.edges(t, op, first, second, lines) {
+ 			flat = flat || c.Op == op
++			if Vary == varyIllegalLines && (c.Op == TopLines || c.Op == BottomLines) && first.level && second.level {
++				w.lit.lines--
++			}
+ 			add(0, c)
+ 		}
+ 	}
+@@ -344,36 +303,47 @@
+ 	}
+ 
+ 	if len(out) > 0 {
+-		head := w.head(t, m, flat)
+-		if !w.fits(Bytes(out) - 2 + Bytes([]Command{head}) - 2) {
+-			w.end(piece, ListLimit)
+-			return
+-		}
+-		w.add(head)
++		w.add(w.head(t, m, flat))
++		w.now.Heads++
+ 		if m != nil {
+ 			w.Work.Walls++
++			w.now.Textured++
+ 		} else {
+ 			w.Work.Plains++
+ 		}
+ 		for i := range out {
+ 			switch out[i].Op {
++			case Solid, Top, Bottom:
++				w.now.Level++
++				w.now.EdgeCols += t.x1 - t.x0
+ 			case TopLines, BottomLines:
+ 				w.Work.Lines++
++				w.now.Lines++
+ 			case CeilingSlope, FloorSlope:
+ 				w.Work.Fills++
++				w.now.Fills++
++			case Upper, Lower, Flipped:
++				w.now.Textures++
++				w.now.TexCols += t.x1 - t.x0
+ 			}
+ 			w.label(piece, side, labels[i])
+ 			w.add(out[i])
+ 		}
+ 	}
+-	if s.Kind == level.Grate && w.Picture.Open(t.x0, t.x1) {
++	if s.Kind == level.Grate && !next.shut {
+ 		w.grate(t, piece, side, room, other, planes)
+ 	}
+ }
+ 
++// FixTop uses the own ceiling where the one behind is not lower.
++var FixTop = true
++
++// FixShut makes both edges of a shut opening alike.
++var FixShut = true
++
+ // edges returns the command that cuts the open window at two planes.
+-func (w *Walker) edges(t *part, op Op, first, second *plane) []Command {
+-	if words := w.flat(t, first, second, op); words != nil {
++func (w *Walker) edges(t *part, op Op, first, second *plane, lines bool) []Command {
++	if words := w.flat(t, first, second, op); words != nil && !lines {
+ 		return []Command{command(op, words...)}
+ 	}
+ 	words := append(w.edge(t, first), w.edge(t, second)...)
+@@ -391,7 +361,7 @@
+ 	if !t.legal || !upper.level || !lower.level {
+ 		return nil
+ 	}
+-	a, b := (upper.height<<t.near+64)>>7, (lower.height<<t.near+64)>>7
++	a, b := hold(wFlatEdge, upper.height<<t.near+64)>>7, hold(wFlatEdge, lower.height<<t.near+64)>>7
+ 	if a > 32767 || a < -32767 || b > 32767 || b < -32767 {
+ 		return nil
+ 	}
+@@ -404,11 +374,14 @@
+ // edge returns a line for do_top_lines and do_bottom_lines: a row, and its step.
+ func (w *Walker) edge(t *part, p *plane) []int64 {
+ 	base := int64(w.cam.Horizon)<<16 + 65535
+-	a, b := base-p.rowAt(t.line, t.x0), base-p.rowAt(t.line, t.x1-1)
+-	const most = 32000 << 16
+-	c, d := min(max(a, -most), most), min(max(b, -most), most)
+-	step := w.steps(d-c, t.x1-t.x0)
+-	return []int64{c & 65535, c >> 16, step & 65535, step >> 16}
++	a, b := p.rowAt(t.line, t.x0), p.rowAt(t.line, t.x1-1)
++	step := -p.rowStep(t.line)
++	if max(a, b) == highest || min(a, b) == -highest { // an end is too far off
++		step = w.steps(hold(wEdge, (a-b)>>1), t.x1-t.x0) << 1
++		w.now.Limited++
++	}
++	a = hold(wRow, base-a)
++	return []int64{a & 65535, a >> 16, step & 65535, step >> 16 & 65535}
+ }
+ 
+ // mapping says how a texture lies on a part of a side.
+@@ -419,35 +392,44 @@
+ }
+ 
+ // mapping computes the texels across. at is the texel at the start of the line, along how many follow, 1/16.
++// It counts from the nearer end of the part. From there on, u x s changes by the same amount in each column:
++// along x focal rows / n of that end, and what is left of the texel there x the step of the scale.
+ func (w *Walker) mapping(t *part, at, along int64) *mapping {
++	w.now.Maps++
+ 	near := t.x0
+ 	if t.dn > 0 {
+ 		near = t.x1 - 1
+ 	}
+-	u := at + norm(along).times(w.share(t.line, near)).at(0)
+-	m := &mapping{origin: u >> 4}
+-	rest := at - m.origin<<4
+-	// u x n in each column
+-	z := func(c int) int64 { return rest*(t.n+int64(c)*t.dn) + along*(t.m+int64(c)*t.dm) }
++	share, one := w.share(t.line, near)
++	u := hold(wTexels, at<<13+hold(wTexels, scaled(share, along))) // 1/2^17 texel
++	m := &mapping{origin: u >> 17}
+ 	if t.legal {
+-		m.at = norm(z(t.x0)).times(t.k).at(16 - 10 - t.near)
+-		m.step = norm(rest*t.dn + along*t.dm).times(t.k).at(16 - 10 - t.near)
++		rest := u >> 9 & 255 << 6 // of a whole texel, 1/16,384
++		to := one.times(along, w.View)
++		hold(wSlope, to.m)
++		m.step = shifted(scaled(t.ds, rest), 12-t.bits-t.near) + shifted(to.m, to.e-t.near)
++		if t.x1-t.x0 > 1 { // otherwise nobody uses it
++			hold(wTexelsStep, m.step)
++		}
++		m.at = hold(wTexelsAt, shifted(scaled(t.s+int64(near-t.at)*t.ds, rest), 12-t.bits-t.near)-int64(near-t.x0)*m.step)
+ 		return m
+ 	}
+ 	// at the scale that is drawn, instead of the true one
+ 	value := func(c int) int64 {
+-		n := t.n + int64(c)*t.dn
+-		if n <= 0 {
++		if t.n+int64(c)*t.dn <= 0 {
+ 			return 0
+ 		}
+-		v := norm(z(c)).times(w.View.inverse(norm(n))).times(norm(t.s0)).at(-10)
++		share, _ := w.share(t.line, c)
++		v := shifted(scaled(hold(wTexels, at<<13+scaled(share, along)-m.origin<<17), t.s0>>16), 9)
+ 		return min(max(v, -32000<<16), 32000<<16)
+ 	}
+ 	m.at = value(t.x0)
+ 	m.step = w.steps(value(t.x1-1)-m.at, t.x1-t.x0)
+ 	m.larger = float{32767, 0} // as close as can be
+-	if s := t.scale((t.x0 + t.x1 - 1) / 2); s.m > 0 {
+-		m.larger = s.times(w.View.inverse(norm(t.s0 >> 16)))
++	if s := t.scale((t.x0 + t.x1 - 1) / 2); s > 0 {
++		f := norm(s)
++		f.e -= 16
++		m.larger = f.times(w.View.inverse(norm(t.s0 >> 16)))
+ 	}
+ 	return m
+ }
+@@ -485,6 +467,7 @@
+ // texture returns the words that say how a part is textured.
+ func (w *Walker) texture(t *part, m *mapping, look *level.Part, peg int64, light int) []int64 {
+ 	k := int64(look.Scale)
++	hold(wHang, peg-w.cam.Z>>8)
+ 	// texel at the height of the eye, in 1/4, less what the horizon adds in the bits below
+ 	v := ((peg<<8-w.cam.Z)*k+1<<22-int64(w.cam.Horizon)<<15)>>23 + int64(look.Down)
+ 	if t.legal {
+--- a/converter/internal/spec/limit.go
++++ b/converter/internal/spec/limit.go
+@@ -0,0 +1,294 @@
++package spec
++
++import "slipway/internal/level"
++
++// FlatPage is a gradient that has step 15 everywhere.
++const FlatPage = 0xFF
++
++// FillPage is the page that far walls are drawn with. A trial on the GSU sets it to one that exists.
++var FillPage int64 = FlatPage
++
++type Choice struct {
++	Key, X0, X1 int
++	Cut         bool
++}
++
++// Mean is the colour of the walls of the room of each piece, ramp x 16 + step.
++type Mean struct{ Texel, Light, Long []int }
++
++// LookRule limits the work of a view as the trial "look" does. Work is counted in tenths of a unit.
++type LookRule struct {
++	Name                                                                     string
++	On                                                                       bool
++	Aim, Hard, Dead                                                          int
++	Wall, Opening, Batch, Piece, Object, Flat, PieceSlope, Later, Line, Tilt int
++	Broad, PutColumn, Side, Seen, Map                                        int
++	Compare                                                                  int  // hundredths for two objects that are compared
++	Square                                                                   int  // 1/1,024 for each of n x n, if a piece lists n objects; counted when it is entered
++	Found, Texture                                                           int  // an object that is found in view; a texture in the wall list
++	TexCol                                                                   int  // 1/16 for each column of a texture in the wall list
++	Columns                                                                  int  // see Rules.Columns
++	Queued                                                                   int  // an opening that begins to wait
++	Now                                                                      int  // a wall or an opening in view of the batch at work: its textures are not known before the batch is done
++	Table                                                                    bool // the scale of a far wall is a whole number and comes from the table of reciprocals
++	Soft, Narrow                                                             int  // from Soft on, openings of less than Narrow columns are left out
++	Widest                                                                   bool // from Soft on, the widest opening comes first
++	By, Extra                                                                int  // openings nearer than By (1/2 unit) are entered until Hard + Extra
++	Cap                                                                      int  // most objects found in a piece
++	Cover                                                                    int  // per 128 open pixels of a see-through wall that is gone through
++	Fill                                                                     int  // 0 dark, 1 floor and ceiling, 3 far wall
++	Depth                                                                    bool // the far wall by the depth of the nearer end
++	Up, Down                                                                 int
++	Nearest, NoJoin                                                          int
++}
++
++var Look LookRule
++
++func (w *Walker) spent() (sum int) {
++	if Literal {
++		return w.wordsSum()
++	}
++	if !Look.On {
++		return w.Spent
++	}
++	return w.Rough(&Look)
++}
++
++// Rough is the work so far with any weights.
++func (w *Walker) Rough(r *LookRule) (sum int) {
++	for i := range w.Batches {
++		c := &w.Batches[i]
++		sum += r.Wall*c.Walls + r.Opening*c.Openings + r.Batch + r.Piece*c.Pieces + r.Object*c.Listed + r.Flat*c.FlatListed + r.PieceSlope*c.PieceSlopes
++		sum += r.Later*(c.Shown+c.Flats+c.Grates) + r.Line*c.Lines + r.Tilt*c.Fills + r.Cover*c.Cover/128 + r.Side*c.Sides + r.Seen*c.Seen + r.Map*c.Maps + r.Broad*c.Broad/16 + r.PutColumn*c.PutColumns/16 + r.Compare*c.Compared/100 + r.Square*c.Square/1024 + r.Found*c.Found + r.Texture*c.Textures + r.Queued*c.Queued + r.TexCol*c.TexCols/16
++	}
++	if n := len(w.Batches); n > 0 {
++		sum += r.Now * (w.Batches[n-1].Walls + w.Batches[n-1].Openings)
++	}
++	return sum
++}
++
++func (w *Walker) openPixels(x0, x1, enough int) (sum int) {
++	for x := x0; x < x1; x++ {
++		sum += max(0, w.Picture.bottom[x]-w.Picture.top[x])
++		w.now.Area++
++		if sum >= enough {
++			break
++		}
++	}
++	return sum
++}
++
++func (w *Walker) enters(o *opening) (in, over bool) {
++	w.now.Asked++
++	if w.Force != nil {
++		best, far := -1, 1<<30
++		for i, c := range w.Force[o.key] {
++			if d := absInt(c.X0+c.X1-o.x0-o.x1) + absInt(c.X1-c.X0-o.x1+o.x0); d < far {
++				best, far = i, d
++			}
++		}
++		if best >= 0 {
++			return !w.Force[o.key][best].Cut, false
++		}
++	}
++	if w.Entered == 0 {
++		return true, false
++	}
++	if w.Entered == MaxEntered {
++		return false, false
++	}
++	if w.OnCheck != nil || w.CutAt > 0 {
++		cut := w.check()
++		return !cut, cut
++	}
++	if Look.Hard > 0 {
++		s := w.spent()
++		if s >= Look.Hard+Look.Extra {
++			return false, true
++		}
++		if s >= Look.Hard && o.near >= int64(Look.By) {
++			return false, false
++		}
++		if Look.Soft > 0 && s >= Look.Soft && o.x1-o.x0 < Look.Narrow {
++			return false, false
++		}
++	}
++	if w.Need > 0 && w.openPixels(o.x0, o.x1, w.Need) < w.Need {
++		return false, false
++	}
++	return true, false
++}
++
++func absInt(v int) int { return max(v, -v) }
++
++// Follow sets what an opening needs in the next picture.
++func (r *LookRule) Follow(w *Walker) {
++	switch {
++	case r.Aim == 0:
++	case w.Spent > r.Aim:
++		w.Need = min(w.Need+w.Need*r.Up/16+4, 4096)
++	case w.Spent < r.Aim-r.Dead:
++		w.Need = max(w.Need-w.Need*r.Down/16-1, 0)
++	}
++}
++
++// instead shows something in an opening that is not entered.
++func (w *Walker) instead(o *opening) {
++	if !w.Picture.Open(o.x0, o.x1) {
++		return
++	}
++	w.now.Filled++
++	{
++		n, px := 0, 0
++		for x := o.x0; x < o.x1; x++ {
++			if h := w.Picture.bottom[x] - w.Picture.top[x]; h > 0 {
++				n++
++				px += h
++			}
++		}
++		w.CutInfo = append(w.CutInfo, [3]int{int(o.near), n, px})
++	}
++	if Look.Fill == 0 {
++		w.need(fillBytes)
++		w.label(o.piece, level.None, Close)
++		w.dark(o.piece, o.x0, o.x1)
++		return
++	}
++	n := w.Level.Pieces[o.piece].Room
++	room := &w.Level.Rooms[n]
++	w.now.see(n, room)
++	c, f := w.plane(room, true), w.plane(room, false)
++	cw, fw := w.words(&c, true, room.Light, o.x0), w.words(&f, false, room.Light, o.x0)
++	w.now.FillTilts += b2i(len(cw) > 1) + b2i(len(fw) > 1)
++	w.need(160)
++	w.label(o.piece, level.None, Close)
++	fill := func(op, slope Op, words []int64) {
++		if len(words) > 1 {
++			op = slope
++		}
++		w.add(command(op, words...))
++	}
++	if Look.Table {
++		w.farWall(o, room, &c, &f, cw, fw)
++		return
++	}
++	n0 := int64(o.x1 - o.x0)
++	var s0 int64
++	if Look.Depth {
++		// at twice the depth of the nearer end, but at least 512 units away
++		d := max(2*o.near, 1024) // 1/2 unit
++		s0 = (w.View.FocalY << 13) / d
++	} else {
++		s0 = (o.s0*32/64 + o.s1*32/64) / 2
++		s0 = min(s0, (w.View.FocalY<<12)/512)
++	}
++	s0 = min(max(s0, MinScale<<16), MaxScale<<16)
++	head := []int64{columns(o.x0, o.x1), s0 & 65535, s0 >> 16, 0, 0}
++	a, b := (c.height+64)>>7, (f.height+64)>>7
++	flat := c.level && f.level && a <= 32767 && a >= -32767 && b <= 32767 && b >= -32767
++	edge := func(p *plane) []int64 {
++		row := func(x int) int64 {
++			v := norm(p.height).times(norm(s0)).at(-23)
++			if !p.level {
++				v += p.row + int64(x)*p.d
++			}
++			const most = 32000 << 16
++			return min(max(int64(w.cam.Horizon)<<16+65535-v, -most), most)
++		}
++		at, end := row(o.x0), row(o.x1-1)
++		st := int64(0)
++		if n0 > 1 {
++			st = (end - at) / (n0 - 1)
++		}
++		return []int64{at & 65535, at >> 16, st & 65535, st >> 16}
++	}
++	texel := 0x88
++	if w.Means != nil {
++		texel = w.Means.Texel[o.piece]
++	}
++	s, d := int(s0>>16), 0
++	if s>>8 >= stretchFrom {
++		d = w.View.reciprocal(s>>3) >> 3
++	} else {
++		d = w.View.reciprocal(s)
++	}
++	shade := min(max((d+room.Light<<w.View.LightShift)>>w.View.LightShift, 0), 8)
++	colour := int64(15-(texel&0xF0|max(texel&15-shade, 0))) & 255
++	if Look.Fill == 1 { // no wall: the floor and the ceiling meet at the horizon
++		row := int64(w.cam.Horizon)<<16 + 65535 - f.row - int64(o.x0)*f.d
++		slope := &f
++		if f.level || f.class == skyClass {
++			slope = &c
++		}
++		if slope.level || slope.class == skyClass {
++			w.add(command(Plain, columns(o.x0, o.x1), 0, MinScale, 0, 0), command(Solid, 0, 0))
++		} else {
++			row = int64(w.cam.Horizon)<<16 + 65535 - slope.row - int64(o.x0)*slope.d
++			const most = 32000 << 16
++			row = min(max(row, -most), most)
++			step := -slope.d
++			if v := row + step*int64(o.x1-1-o.x0); v > most || v < -most {
++				step = 0
++			}
++			line := []int64{row & 65535, row >> 16, step & 65535, step >> 16}
++			w.add(command(Bare, columns(o.x0, o.x1)), command(TopLines, append(line, line...)...), command(Close))
++			w.now.Lines++
++		}
++		fill(Ceiling, CeilingSlope, cw)
++		fill(Floor, FloorSlope, fw)
++		return
++	}
++	if flat {
++		w.add(command(Plain, head...), command(Top, a, a))
++		fill(Ceiling, CeilingSlope, cw)
++		w.add(command(Plain, head...), command(Solid, min(a, b), min(a, b)))
++	} else {
++		w.add(command(Bare, columns(o.x0, o.x1)), command(TopLines, append(edge(&c), edge(&c)...)...))
++		fill(Ceiling, CeilingSlope, cw)
++		e := edge(&f)
++		w.add(command(Bare, columns(o.x0, o.x1)), command(TopLines, append(e, e...)...), command(Close))
++		w.now.Lines += 2
++	}
++	w.add(command(Ceiling, colour|FillPage<<8))
++	fill(Floor, FloorSlope, fw)
++}
++
++// farWall draws the ceiling and the floor of a room, and a plain wall behind them. The wall is a side with the same
++// scale in all columns: that of a place twice as far away as the nearer end of the opening, but at least 512
++// units. So its edges are found like those of all other sides. There is no division in it.
++func (w *Walker) farWall(o *opening, room *level.Room, c, f *plane, cw, fw []int64) {
++	d := max(2*o.near, 1024) // 1/2 unit
++	t := norm(w.View.FocalY).times(w.View.inverse(norm(d)))
++	s := min(max(t.at(13-16), MinScale), MaxScale)
++	l := line{x0: o.x0, x1: o.x1, at: o.x0, bits: scaleBits, s: s << scaleBits, one: o.x1-o.x0 == 1}
++	p := part{line: &l, x0: o.x0, x1: o.x1, legal: true, s0: s << 16, s1: s << 16}
++	texel := w.Means.Texel[o.piece]
++	shade := min(max((w.View.reciprocal(int(s))+room.Light<<w.View.LightShift)>>w.View.LightShift, 0), 8)
++	colour := int64(15-(texel&0xF0|max(texel&15-shade, 0))) & 255
++	cut := func(q *plane, close bool) { // everything above a plane
++		op := Top
++		if close {
++			op = Solid
++		}
++		if words := w.flat(&p, q, q, Top); words != nil {
++			w.add(w.head(&p, nil, true), command(op, words...))
++			return
++		}
++		w.now.Lines++
++		w.add(w.head(&p, nil, false), w.edges(&p, op, q, q, false)[0])
++		if close {
++			w.add(command(Close))
++		}
++	}
++	fill := func(op, slope Op, words []int64) {
++		if len(words) > 1 {
++			op = slope
++		}
++		w.add(command(op, words...))
++	}
++	cut(c, false)
++	fill(Ceiling, CeilingSlope, cw)
++	cut(f, true)
++	w.add(command(Ceiling, colour|FillPage<<8))
++	fill(Floor, FloorSlope, fw)
++}
+--- a/converter/internal/spec/limits_test.go
++++ b/converter/internal/spec/limits_test.go
+@@ -5,15 +5,11 @@
+ import (
+ 	"fmt"
+ 	"math"
+-	"math/rand"
+ 	"os"
+-	"slices"
+ 	"strings"
+ 	"testing"
+ 
+-	"slipway/internal/build"
+ 	"slipway/internal/level"
+-	"slipway/internal/made"
+ )
+ 
+ // TestLimitsAsWritten looks for the limits of a view in docs/formats.md, as the numbers of this package.
+@@ -41,7 +37,6 @@
+ 	larger := 1 << closest(level.Part{Scale: 16384})
+ 
+ 	for _, want := range []string{
+-		fmt.Sprintf("A draw list has %d KB;", ListBytes/1024),
+ 		fmt.Sprintf("at most %d things that are drawn later (objects and see-through walls) with %d columns together,", MaxLater, LaterWidth),
+ 		fmt.Sprintf("enters at most %d pieces.", MaxEntered),
+ 		fmt.Sprintf("| Scale s = 4,096 x focal rows / depth | 16.16 | %s to %s |", number(MinScale), number(MaxScale)),
+@@ -76,41 +71,10 @@
+ 	}
+ }
+ 
+-// TestNearestFirst looks along a hall that is open on both sides, from near one side and then the other. The
+-// opening that is nearer comes first.
+-func TestNearestFirst(t *testing.T) {
+-	v := testView("tall")
+-	for near, x := range []int32{512, 1536} {
+-		m := &made.Maker{}
+-		r := m.Room(-64*unit, 0, made.Rectangle(0, 0, 2048, 8192)...)
+-		m.Begin(r, x, 512, 512)
+-		m.Room(-64*unit, 0, made.Rectangle(-2048, 0, 0, 8192)...)
+-		m.Room(-64*unit, 0, made.Rectangle(2048, 0, 4096, 8192)...)
+-		e, err := build.Convert(made.GRP(m.Map()), build.FirstEpisode[:1])
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		l := e.Levels[0]
+-		var rooms []int
+-		w := &Walker{View: v, Level: l, Images: randomImages(64, rand.New(rand.NewSource(1)))}
+-		w.LabelFor = func(piece, _ int, part Op) int32 {
+-			if room := l.Pieces[piece].Room; part != Sprite && !slices.Contains(rooms, room) {
+-				rooms = append(rooms, room)
+-			}
+-			return 0
+-		}
+-		w.Walk(NewPicture(v, opaque), Camera{X: int64(l.Start.X) << 8, Y: int64(l.Start.Y) << 8, Z: int64(l.Start.Z) << 8,
+-			Angle: l.Start.Angle, Horizon: v.H/2 + 1, Piece: l.Start.Piece})
+-		if want := []int{0, 1 + near, 2 - near}; !slices.Equal(rooms, want) {
+-			t.Errorf("from x = %d: the rooms %v are drawn, not %v", x, rooms, want)
+-		}
+-	}
+-}
+-
+ // TestReached puts things off until one limit after the other is in the way. All of them must be named.
+ func TestReached(t *testing.T) {
+ 	v := testView("tall")
+-	w := &Walker{View: v, Picture: NewPicture(v, opaque), Size: 2}
++	w := &Walker{View: v, Picture: NewPicture(v, opaque), Size: 2, now: &Count{}}
+ 	w.Picture.Clear(v.H / 2)
+ 	want := [Limits]bool{}
+ 	for i, step := range []struct {
+@@ -120,8 +84,7 @@
+ 		{func() {}, nil},
+ 		{func() { w.Columns = LaterWidth - 9 }, []int{ColumnLimit}},
+ 		{func() { w.Columns, w.Later = 0, MaxLater }, []int{ThingLimit}},
+-		{func() { w.Later, w.Size = 0, ListBytes-fillBytes }, []int{ListLimit}},
+-		{func() { w.Size = 2 }, nil},
++		{func() { w.Later = 0 }, nil},
+ 	} {
+ 		step.change()
+ 		left := w.LeftOut + min(len(step.limits), 1)
+--- a/converter/internal/spec/made_test.go
++++ b/converter/internal/spec/made_test.go
+@@ -5,7 +5,6 @@
+ import (
+ 	"bytes"
+ 	"fmt"
+-	"math"
+ 	"slices"
+ 	"testing"
+ 
+@@ -69,31 +68,36 @@
+ 	levels, maps := madeLevels(t)
+ 	n := crowds(t, maps)
+ 	l := levels[n]
+-	limits := map[made.Limit]int{made.PieceCount: PieceLimit, made.ListLength: ListLimit, made.ThingCount: ThingLimit, made.ThingColumns: ColumnLimit}
++	limits := map[made.Limit]int{made.PieceCount: PieceLimit, made.ThingCount: ThingLimit, made.ThingColumns: ColumnLimit}
+ 	over := map[made.Limit]int{}
+ 	for _, shape := range []string{"tall", "wide"} {
+ 		v := testView(shape)
+ 		probes := probeViews(v)
+ 		for _, s := range made.Sights() {
++			if s.Over == made.ListLength {
++				continue // a list that is full is drawn, and the next one begins
++			}
+ 			w := &Walker{View: v, Level: l, Images: make([]Image, 1024)}
+ 			for i := range w.Images {
+ 				w.Images[i] = Image{Slot: 8, Columns: 32, Rows: 32}
+ 			}
++			if s.Over == made.PieceCount { // joined openings make 210 pieces of it
++				defer func(r Rules) { Batch = r }(Batch)
++				Batch.Join = 0
++			}
+ 			cam := seen(t, l, maps[n], s, v)
+ 			p := shoot(w, cam)
+ 			away := p.away()
+ 			dark, wrong, unpainted := 0, 0, 0
+-			closest, far := math.Inf(1), 0. // the nearest place that is filled, and the farthest that is drawn
+ 			paint := p.probe(&probes).walls[columnProbe]
+ 			for i, n := range p.painted {
+ 				piece, _, part := unlabel(p.labels[i])
+ 				if part == Close {
+-					closest = min(closest, p.rays[i].z)
+ 					dark++
+ 					if floor := l.Rooms[l.Pieces[piece].Room].FloorPaint; int(paint[i]) != floor.Ramp<<4|15-7 {
+ 						t.Fatalf("what is left out has the ramp and the light %#x, not the darkest of ramp %d", paint[i], floor.Ramp)
+ 					}
+-				} else if far = max(far, p.rays[i].z); away[i] > 1 {
++				} else if away[i] > 1 {
+ 					wrong++
+ 				}
+ 				if n != 1 {
+@@ -115,32 +119,27 @@
+ 					later, columns = later+1, columns+int(c.W[0]>>8)
+ 				}
+ 			}
+-			if Bytes(w.List) != w.Size || later != w.Later || columns != w.Columns || w.Size > ListBytes || w.Later > MaxLater ||
++			if Bytes(w.List) != w.Size || later != w.Later || columns != w.Columns || w.Later > MaxLater ||
+ 				w.Columns > LaterWidth || w.Entered > MaxEntered {
+ 				t.Errorf("the list has %d bytes and %d things with %d columns", Bytes(w.List), later, columns)
+ 			}
+ 			want := [Limits]bool{}
+ 			want[limits[s.Over]] = true
+ 			// one thing or part of a wall more would take at most this much
+-			near := [Limits]bool{w.Entered == MaxEntered, w.Size > ListBytes-200, w.Later == MaxLater, w.Columns > LaterWidth-v.W}
++			near := [Limits]bool{w.Entered == MaxEntered, false, w.Later == MaxLater, w.Columns > LaterWidth-v.W}
+ 			if w.Reached != want || !near[limits[s.Over]] {
+ 				t.Errorf("too many %s: %v are reached, and used up %v", s.Over, w.Reached, near)
+ 			}
+-			if full := s.Over == made.ListLength || s.Over == made.PieceCount; w.Full != full || (w.LeftOut > 0) == full || (dark > 0) != full || dark > len(p.painted)*2/3 {
++			if full := s.Over == made.PieceCount; w.Full != full || (w.LeftOut > 0) == full || (dark > 0) != full || dark > len(p.painted)*2/3 {
+ 				t.Errorf("full: %v, left out: %d, filled: %d", w.Full, w.LeftOut, dark)
+ 			}
+-			// The steps of these passages are 1.5 units deep, and the nearest ones come first. Among equal rooms
+-			// that is different: there also the floor right in front stays dark, since no edge of it is seen.
+-			if s.Over == made.ListLength && closest < far-2 {
+-				t.Errorf("it is dark from %.1f units on, but something is drawn at %.1f", closest, far)
+-			}
+ 			over[s.Over]++
+ 			if s.Over == made.ThingCount {
+ 				nearestShown(t, w, cam)
+ 			}
+ 		}
+ 	}
+-	if len(over) != 4 {
++	if len(over) != 3 {
+ 		t.Errorf("views over %d limits", len(over))
+ 	}
+ }
+--- a/converter/internal/spec/nohole_test.go
++++ b/converter/internal/spec/nohole_test.go
+@@ -0,0 +1,198 @@
++package spec
++
++import (
++	"cmp"
++	"math"
++	"math/rand"
++	"os"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++
++	"slipway/internal/build"
++	"slipway/internal/cells"
++	"slipway/internal/level"
++)
++
++func TestNoHole(t *testing.T) {
++	count, _ := strconv.Atoi(os.Getenv("SLIPWAY_SHUT"))
++	if count == 0 {
++		t.Skip()
++	}
++	noise := make([]byte, 0x8000)
++	for i := range noise {
++		noise[i] = byte(1 + i%64*3 + i/64*7%60)
++	}
++	levels, _ := madeLevels(t)
++	kinds := map[string][]*level.Level{"made": levels}
++	if path := os.Getenv("SLIPWAY_GRP"); path != "" {
++		data, _ := os.ReadFile(path)
++		e, err := build.Convert(data, build.FirstEpisode)
++		if err != nil {
++			t.Fatal(err)
++		}
++		for i := range e.Levels {
++			kinds["real"] = append(kinds["real"], e.Levels[i])
++		}
++	}
++	for _, kind := range strings.Fields(cmp.Or(os.Getenv("SLIPWAY_KINDS"), "made real")) {
++		for state, doors := range []string{"as at the start", "a third shut at the floor", "a third shut anywhere", "a third nearly shut or crossed", "a third shut anywhere, the other rooms very tall"} {
++			for _, fix := range []bool{false, true} {
++				FixShut = fix
++				views, holes, unpainted, twice, painted := 0, 0, 0, 0, 0
++				for _, l := range kinds[kind] {
++					for _, shape := range []string{"tall", "wide"} {
++						rnd, v := rand.New(rand.NewSource(int64(11+state))), testView(shape)
++						l := l
++						if state > 0 {
++							shut := *l
++							shut.Rooms = slices.Clone(l.Rooms)
++							for i := range shut.Rooms {
++								r := &shut.Rooms[i]
++								flat := r.CeilingSlope == nil && r.FloorSlope == nil && r.Flags&(level.SkyCeiling|level.SkyFloor) == 0
++								if state == 4 && flat && rnd.Intn(3) > 0 {
++									r.Ceiling, r.Floor = min(r.Ceiling+rnd.Intn(12000), 32000), max(r.Floor-rnd.Intn(12000), -32000)
++									continue
++								}
++								if state != 4 && rnd.Intn(3) > 0 || r.CeilingSlope != nil || r.FloorSlope != nil || r.Flags&(level.SkyCeiling|level.SkyFloor) != 0 || r.Ceiling <= r.Floor {
++									continue
++								}
++								switch state {
++								case 1:
++									r.Ceiling = r.Floor
++								case 2, 4:
++									r.Ceiling = r.Floor + rnd.Intn(r.Ceiling-r.Floor+1)
++									r.Floor = r.Ceiling
++								case 3:
++									r.Ceiling = r.Floor + rnd.Intn(4) - 1
++								}
++							}
++							l = &shut
++						}
++						w := &Walker{View: v, Level: l, Images: make([]Image, 1024)}
++						p := NewPicture(v, func(int) []byte { return noise })
++						tries := 0
++						for n := 0; n < count; {
++							cam, ok := camera(l, v, rnd)
++							if !ok {
++								continue
++							}
++							if os.Getenv("SLIPWAY_CLOSE") != "" && !toShut(l, v, rnd, &cam) {
++								tries++
++								if tries > 200*count {
++									break
++								}
++								continue
++							}
++							n++
++							w.Walk(p, cam)
++							views++
++							here := 0
++							for _, k := range p.Painted {
++								here += b2i(k == 0)
++								twice += b2i(k > 1)
++								painted += int(k)
++							}
++							unpainted += here
++							if here > 0 && fix && os.Getenv("SLIPWAY_TELL") != "" {
++								tell(t, w, cam, p, here)
++							}
++							holes += b2i(here > 0)
++						}
++					}
++				}
++				t.Logf("%s, doors %s, fix %v: %d views, %d with unpainted pixels, %d of them, %d painted twice", kind, doors, fix, views, holes, unpainted, twice)
++			}
++		}
++	}
++}
++
++// toShut moves a camera close to a shut opening of its piece and looks there.
++func toShut(l *level.Level, v *View, rnd *rand.Rand, cam *Camera) bool {
++	p := &l.Pieces[cam.Piece]
++	var which []int
++	for i, s := range p.Sides {
++		if s.Next != level.None && s.Kind != level.Cut && surelyShut(&l.Rooms[p.Room], &l.Rooms[l.Pieces[s.Next].Room]) {
++			which = append(which, i)
++		}
++	}
++	if len(which) == 0 {
++		return false
++	}
++	i := which[rnd.Intn(len(which))]
++	a, b := p.Sides[i].At, p.Sides[(i+1)%len(p.Sides)].At
++	f := rnd.Float64()
++	x, y := float64(a.X)+f*float64(b.X-a.X), float64(a.Y)+f*float64(b.Y-a.Y)
++	g := rnd.Float64()
++	g *= g
++	dx, dy := x*256-float64(cam.X), y*256-float64(cam.Y)
++	angle := math.Atan2(dy, dx) + (rnd.Float64()-.5)*2
++	cam.X, cam.Y = int64(x*256-g*dx), int64(y*256-g*dy)
++	cam.Angle = uint16(int(angle / (2 * math.Pi) * 65536))
++	return os.Getenv("SLIPWAY_OUTSIDE") != "" || inside(l, *cam) >= 0
++}
++
++func tell(t *testing.T, w *Walker, cam Camera, p *Picture, here int) {
++	count := func(name string, f func()) {
++		q := NewPicture(w.View, func(int) []byte { return make([]byte, 0x8000) })
++		old, look := Batch, Look
++		f()
++		w.Walk(q, cam)
++		n := 0
++		for _, k := range q.Painted {
++			n += b2i(k == 0)
++		}
++		t.Logf("   %s: unpainted %d, entered %d, gaps %d, full %v", name, n, w.Entered, w.Gaps, w.Full)
++		Batch, Look = old, look
++	}
++	t.Logf("camera %+v: %d, inside %d", cam, here, inside(w.Level, cam))
++	count("as it is", func() {})
++	count("enters shut ones", func() { Batch.SkipShut = false })
++	count("no joining", func() { Batch.Join = 0 })
++	count("not nearest", func() { Batch.Nearest = false })
++	count("1 side a batch", func() { Batch.Sides = 1 })
++	first, last := -1, -1
++	cols := map[int]int{}
++	for i, k := range p.Painted {
++		if k == 0 {
++			if first < 0 {
++				first = i
++			}
++			last = i
++			cols[i%p.W]++
++		}
++	}
++	t.Logf("   first row %d column %d, last row %d column %d, %d columns", first/p.W+1, first%p.W, last/p.W+1, last%p.W, len(cols))
++	w.Picture = p
++	p.Labels = make([]int32, p.W*p.H)
++	w.LabelFor = func(piece, side int, part Op) int32 { return int32(piece*1000 + side*10 + int(part&7)) }
++	w.Walk(p, cam)
++	c := first % p.W
++	lastLabel := int32(-1)
++	for y := 0; y < p.H; y++ {
++		if n := p.Labels[y*p.W+c]; n != lastLabel {
++			lastLabel = n
++			pc := &w.Level.Pieces[n/1000]
++			sd := pc.Sides[n/10%100]
++			r := &w.Level.Rooms[pc.Room]
++			t.Logf("   column %d from row %d: painted %d, piece %d side %d op %d, room %d ceiling %d floor %d flags %d slopes %v %v kind %d next %d", c, y+1, p.Painted[y*p.W+c], n/1000, n/10%100, n%10, pc.Room, r.Ceiling, r.Floor, r.Flags, r.CeilingSlope != nil, r.FloorSlope != nil, sd.Kind, sd.Next)
++			if sd.Next != level.None {
++				o := &w.Level.Rooms[w.Level.Pieces[sd.Next].Room]
++				t.Logf("        behind room %d ceiling %d floor %d flags %d", w.Level.Pieces[sd.Next].Room, o.Ceiling, o.Floor, o.Flags)
++			}
++		}
++	}
++	p.Labels, w.LabelFor = nil, nil
++}
++
++// inside is 1 if a viewer is inside its piece, 0 if it is exactly on a side, and -1 outside.
++func inside(l *level.Level, cam Camera) int {
++	p, in := &l.Pieces[cam.Piece], 1
++	for i, s := range p.Sides {
++		n := p.Sides[(i+1)%len(p.Sides)].At
++		a, b := cells.Point{X: s.At.X << 8, Y: s.At.Y << 8}, cells.Point{X: n.X << 8, Y: n.Y << 8}
++		in = min(in, int(max(-1, min(1, cells.Turn(a, b, cells.Point{X: cam.X, Y: cam.Y})))))
++	}
++	return in
++}
+--- a/converter/internal/spec/numbers.go
++++ b/converter/internal/spec/numbers.go
+@@ -36,6 +36,18 @@
+ 	return float{v, e}
+ }
+ 
++// scaled is v x k / 65,536 for a number of 32 bits and a factor of 16 bits, both signed, the way two products
++// of 16 x 16 bits give it: it can be 2 too small.
++func scaled(v, k int64) int64 { return v>>16*k + 2*(v&0xFFFF>>1*k>>16) }
++
++// shifted is v x 2^e, rounded down.
++func shifted(v int64, e int) int64 {
++	if e < 0 {
++		return v >> min(-e, 63)
++	}
++	return v << e
++}
++
+ // at returns the number times 2^bits, rounded down, as far as 40 bits hold it.
+ func (a float) at(bits int) int64 {
+ 	switch e := a.e + bits; {
+--- a/converter/internal/spec/one_test.go
++++ b/converter/internal/spec/one_test.go
+@@ -0,0 +1,59 @@
++package spec
++
++import (
++	"fmt"
++	"math/rand"
++	"slices"
++	"testing"
++
++	"slipway/internal/level"
++)
++
++func TestOne(t *testing.T) {
++	levels, _ := madeLevels(t)
++	for li, l0 := range levels {
++		for _, shape := range []string{"tall", "wide"} {
++			rnd, v := rand.New(rand.NewSource(int64(11+3))), testView(shape)
++			shut := *l0
++			shut.Rooms = slices.Clone(l0.Rooms)
++			for i := range shut.Rooms {
++				r := &shut.Rooms[i]
++				if rnd.Intn(3) > 0 || r.CeilingSlope != nil || r.FloorSlope != nil || r.Flags&(level.SkyCeiling|level.SkyFloor) != 0 || r.Ceiling <= r.Floor {
++					continue
++				}
++				r.Ceiling = r.Floor + rnd.Intn(4) - 1
++			}
++			for _, l := range []*level.Level{l0, &shut} {
++				if len(l.Pieces) < 69 || l.Pieces[1].Sides[2%len(l.Pieces[1].Sides)].Next != 67 {
++					continue
++				}
++				cam := Camera{X: 567292, Y: 196678, Z: -86016, Angle: 3332, Horizon: 32, Piece: 1}
++				w := &Walker{View: v, Level: l, Images: make([]Image, 1024)}
++				p := NewPicture(v, func(int) []byte { return make([]byte, 32768) })
++				w.LabelFor = func(piece, side int, part Op) int32 { return int32(piece*1000 + side*10 + int(part&7)) }
++				w.Walk(p, cam)
++				n := 0
++				for _, k := range p.Painted {
++					n += b2i(k == 0)
++				}
++				fmt.Println("level", li, shape, "shut", l == &shut, "unpainted", n, "ceiling of 63", l.Rooms[63].Ceiling, l.Rooms[63].Floor)
++				if n == 0 || n > 10 {
++					continue
++				}
++				for _, k := range []int{1, 67, 68} {
++					fmt.Println("piece", k, "room", l.Pieces[k].Room)
++					for i, s := range l.Pieces[k].Sides {
++						fmt.Printf("   side %d at %v kind %d next %d looks %+v\n", i, s.At, s.Kind, s.Next, s.Look)
++						if s.Next >= 0 && s.Next < len(l.Pieces) {
++							o := l.Rooms[l.Pieces[s.Next].Room]
++							fmt.Println("       behind", l.Pieces[s.Next].Room, o.Ceiling, o.Floor, o.Flags, o.CeilingSlope, o.FloorSlope)
++						}
++					}
++				}
++				for _, c := range w.List {
++					fmt.Println("     ", c.Op, c.W[:Words[c.Op]])
++				}
++			}
++		}
++	}
++}
+--- a/converter/internal/spec/shut_test.go
++++ b/converter/internal/spec/shut_test.go
+@@ -0,0 +1,94 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package spec
++
++import (
++	"math/rand"
++	"os"
++	"slices"
++	"strconv"
++	"testing"
++
++	"slipway/internal/build"
++	"slipway/internal/level"
++)
++
++// TestShut looks for views in which it matters that surely shut openings are not entered, and asks the rays who
++// is right. Doors are as at the start, or a third of the rooms are nearly shut. It prints numbers only.
++func TestShut(t *testing.T) {
++	count, _ := strconv.Atoi(os.Getenv("SLIPWAY_SHUT"))
++	path := os.Getenv("SLIPWAY_GRP")
++	if path == "" || count == 0 {
++		t.Skip("SLIPWAY_GRP does not name a file, or SLIPWAY_SHUT no number of views")
++	}
++	data, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	e, err := build.Convert(data, build.FirstEpisode)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer func() { Batch.SkipShut = true }()
++	noise := make([]byte, 0x8000) // no two texels beside each other are alike, and none is a hole
++	for i := range noise {
++		noise[i] = byte(1 + i%64*3 + i/64*7%60)
++	}
++	for state, doors := range []string{"as at the start", "nearly shut"} {
++		views, pixels, most, wrong, far := 0, 0, 0, [2]int{}, [2]int{}
++		for _, l := range e.Levels {
++			for _, shape := range []string{"tall", "wide"} {
++				rnd, v := rand.New(rand.NewSource(int64(5+state))), testView(shape)
++				l := l
++				if state == 1 {
++					shut := *l
++					shut.Rooms = slices.Clone(l.Rooms)
++					for i := range shut.Rooms {
++						if r := &shut.Rooms[i]; rnd.Intn(3) == 0 && r.CeilingSlope == nil && r.FloorSlope == nil && r.Flags&(level.SkyCeiling|level.SkyFloor) == 0 {
++							r.Ceiling = min(r.Ceiling, r.Floor+rnd.Intn(3)*rnd.Intn(16))
++						}
++					}
++					l = &shut
++				}
++				w := &Walker{View: v, Level: l, Images: make([]Image, 1024)}
++				for n := 0; n < count; {
++					cam, ok := camera(l, v, rnd)
++					if !ok {
++						continue
++					}
++					n++
++					var p [2]*Picture
++					for k := range p {
++						Batch.SkipShut = k == 1
++						p[k] = NewPicture(v, func(int) []byte { return noise })
++						p[k].Labels = make([]int32, v.W*v.H)
++						w.LabelFor = func(piece, side int, part Op) int32 { return label(piece, side, part) }
++						w.Walk(p[k], cam)
++					}
++					if slices.Equal(p[0].Pixels, p[1].Pixels) {
++						continue
++					}
++					views++
++					var off [2][]int
++					for k := range off {
++						Batch.SkipShut = k == 1
++						off[k] = shoot(w, cam).away()
++					}
++					here := 0
++					for i := range off[0] {
++						if p[0].Pixels[i] != p[1].Pixels[i] {
++							here++
++							wrong[0] += b2i(off[0][i] > 0)
++							wrong[1] += b2i(off[1][i] > 0)
++							far[0] += b2i(off[0][i] > 1)
++							far[1] += b2i(off[1][i] > 1)
++						}
++					}
++					pixels, most = pixels+here, max(most, here)
++				}
++			}
++		}
++		t.Logf("doors %s: %d of %d views differ in %d pixels, at most %d in one. Not what the ray meets: %d of these pixels if the openings are entered, %d if not; more than one pixel away from it: %d and %d",
++			doors, views, 6*2*count, pixels, most, wrong[0], wrong[1], far[0], far[1])
++	}
++}
+--- a/converter/internal/spec/span_test.go
++++ b/converter/internal/spec/span_test.go
+@@ -16,7 +16,7 @@
+ 	rnd := rand.New(rand.NewSource(1))
+ 	for _, shape := range []string{"tall", "wide"} {
+ 		v := testView(shape)
+-		w := &Walker{View: v}
++		w := &Walker{View: v, now: &Count{}}
+ 		small, large := [2]int{}, [2]int{} // walls that end at a limit: those that get smaller to the right, and larger
+ 		for range 200_000 {
+ 			angle := uint16(rnd.Intn(65536))
+@@ -26,10 +26,12 @@
+ 			corner := func(reach int) cells.Point {
+ 				return cells.Point{X: int64(rnd.Intn(2*reach) - reach), Y: int64(rnd.Intn(2*reach) - reach)}
+ 			}
+-			l, ok := w.project(corner(reach), corner(32000), false)
+-			if !ok || l.x0 >= l.x1 {
++			a, b := corner(reach), corner(32000)
++			l, ok := w.project(a, b, false)
++			if !ok || l.x0 >= l.x1 || max(a.X-b.X, b.X-a.X, a.Y-b.Y, b.Y-a.Y) >= 32768 {
+ 				continue
+ 			}
++			w.measure(&l, a, b)
+ 			near := rnd.Intn(4)
+ 			cuts := w.cuts(&l, near)
+ 			for i := range len(cuts) - 1 {
+@@ -43,7 +45,7 @@
+ 				if !p.legal || p.x1-p.x0 < 2 {
+ 					continue
+ 				}
+-				if want := l.scale(p.x1-1).at(16) >> p.near; math.Abs(float64(last-want)) > 8<<16 {
++				if want := l.scale(p.x1-1) >> p.near; math.Abs(float64(last-want)) > 8<<16 {
+ 					t.Fatalf("%s: %+v at %d: the scale of column %d is %.2f, not %.2f", shape, l, angle, p.x1-1, float64(last)/65536, float64(want)/65536)
+ 				}
+ 				grows := b2i(p.step > 0)
+--- a/converter/internal/spec/things.go
++++ b/converter/internal/spec/things.go
+@@ -12,22 +12,28 @@
+ // Objects are not drawn if they are nearer than this.
+ const nearest = 16 << 17 // 16 units, in the unit of turned
+ 
+-// later puts something off until the walls are drawn, or leaves it out if the limits have no room for it.
+-func (w *Walker) later(x0, x1 int, sub ...Command) {
+-	c := command(Later, columns(x0, x1))
+-	c.Sub = sub
+-	over := [Limits]bool{ListLimit: !w.fits(Bytes([]Command{c}) - 2), ThingLimit: w.Later == MaxLater, ColumnLimit: w.Columns+x1-x0 > LaterWidth}
++// later returns the command that puts something off until the walls are drawn. ok is false if a limit has no
++// room for it: then it is left out.
++func (w *Walker) later(x0, x1 int, sub ...Command) (c Command, ok bool) {
++	over := [Limits]bool{ThingLimit: w.Later == MaxLater, ColumnLimit: w.Columns+x1-x0 > LaterWidth}
+ 	if over != [Limits]bool{} {
+ 		for i, is := range over {
+ 			w.Reached[i] = w.Reached[i] || is
+ 		}
+ 		w.LeftOut++
+-		return
++		if Vary == varyLeftOut {
++			w.lit.laterSum += uint16(48 + 8*(x1-x0))
++		}
++		return c, false
+ 	}
+ 	w.Later++
+ 	w.Work.Things++
+ 	w.Columns += x1 - x0
+-	w.add(c)
++	w.now.PutColumns += x1 - x0
++	c = command(Later, columns(x0, x1))
++	c.Sub = sub
++	w.now.MostPut = max(w.now.MostPut, Bytes(sub))
++	return c, true
+ }
+ 
+ // grate puts a see-through wall into an opening.
+@@ -42,15 +48,21 @@
+ 		light = min(max(light+room.Light, 0), 7)
+ 	}
+ 	m := w.mapping(t, 4*int64(s.Across), int64(s.Along))
++	put := func(sub ...Command) {
++		if c, ok := w.later(t.x0, t.x1, sub...); ok {
++			w.now.Grates++
++			w.label(piece, side, Masked)
++			w.add(c)
++		}
++	}
+ 	words := append([]int64{RowsOpen}, w.texture(t, m, look, w.hang(look.Hangs, room, other), light)...)
+-	w.label(piece, side, Masked)
+ 	if room.Flags&other.Flags&(level.SkyCeiling|level.SkyFloor) != 0 {
+ 		// The opening goes on past the planes of this room, but the wall ends there.
+ 		words[0] = RowsUpper
+-		w.later(t.x0, t.x1, command(Window), w.head(t, m, true), w.edges(t, Top, &planes[0], &planes[1])[0], masked(look, words))
++		put(command(Window), w.head(t, m, true), w.edges(t, Top, &planes[0], &planes[1], false)[0], masked(look, words))
+ 		return
+ 	}
+-	w.later(t.x0, t.x1, command(Window), w.head(t, m, false), masked(look, words))
++	put(command(Window), w.head(t, m, false), masked(look, words))
+ }
+ 
+ func masked(look *level.Part, words []int64) Command {
+@@ -72,60 +84,85 @@
+ 	left   int64
+ }
+ 
+-// objects puts the objects of a piece into the list, the nearest first. sides are the sides that are
+-// seen, and lines are where.
+-func (w *Walker) objects(p *level.Piece, room *level.Room, planes *[2]plane, o opening, sides []int, lines []line) {
++// objects finds out what shows of the objects of a piece, the nearest first.
++func (w *Walker) objects(e *entered) {
+ 	var seen []thing
+-	w.Work.Objects += len(p.Objects)
+-	for _, n := range p.Objects {
++	defer func(before int) { w.now.MostFound = max(w.now.MostFound, w.now.Found-before) }(w.now.Found)
++	w.Work.Objects += len(e.Objects)
++	for _, n := range e.Objects {
+ 		t := thing{number: n, Object: &w.Level.Objects[n]}
+-		if !w.find(&t) {
++		if !w.find1(&t, e.opening) {
+ 			continue
+ 		}
+-		t.line.x0, t.line.x1 = max(t.line.x0, o.x0), min(t.line.x1, o.x1)
+-		if t.line.x0 >= t.line.x1 {
+-			continue
++		if w.now.Found == Batch.Objects || Look.On && Look.Cap > 0 && len(seen) == Look.Cap {
++			w.Reached[ThingLimit] = true
++			w.LeftOut++
++			break
+ 		}
++		w.now.Found++
+ 		if t.Flat == nil {
+ 			t.home = true
+-			for k := range p.Sides {
+-				a, b := p.Sides[k].At, p.Sides[(k+1)%len(p.Sides)].At
++			for k := range e.Sides {
++				a, b := e.Sides[k].At, e.Sides[(k+1)%len(e.Sides)].At
+ 				t.home = t.home && outside(a, b, cells.Point{X: int64(t.X), Y: int64(t.Y)}) <= 0
+ 			}
++			w.now.NotHome += b2i(!t.home)
++		} else {
++			w.now.FoundFlat++
+ 		}
+ 		seen = append(seen, t)
+ 	}
+ 	for ; len(seen) > 0; seen = seen[1:] {
+-		w.first(seen)
++		if Vary == varySort {
++			w.firstOther(seen)
++		} else {
++			w.first(seen)
++		}
+ 		t := &seen[0]
+ 		// An object is in the list of every piece that it touches, but each column of it is drawn once.
+-		done := w.drawn[t.number]
+-		if done == nil {
+-			done = new([128]bool)
+-			w.drawn[t.number] = done
+-		}
+-		var here [128]bool
+-		for _, k := range sides {
+-			x0, x1 := w.before(t, p, k, &lines[k])
++		var done, here [128]bool
++		for _, d := range w.drawn {
++			for x := d.x0; d.number == t.number && x < d.x1; x++ {
++				done[x] = true
++			}
++		}
++		for _, k := range e.sides {
++			x0, x1 := w.before(t, e.Piece, k, &e.lines[k])
+ 			for x := x0; x < x1; x++ {
+ 				here[x] = !done[x]
+ 			}
+ 		}
++		before := w.Later
+ 		for x := t.line.x0; x < t.line.x1; {
+ 			if !here[x] {
+ 				x++
+ 				continue
+ 			}
+ 			end := x
+-			for ; end < t.line.x1 && here[end]; end++ {
+-				done[end] = true
++			for end < t.line.x1 && here[end] {
++				end++
+ 			}
+ 			if w.Picture.Open(x, end) {
+-				w.label(t.number, level.None, Sprite)
+-				w.show(t, room, planes, x, end)
++				w.show(t, e, x, end)
+ 			}
+ 			x = end
+ 		}
++		w.now.Dropped += b2i(w.Later == before)
++	}
++}
++
++// put notes something that shows of an object.
++func (w *Walker) put(t *thing, e *entered, x0, x1 int, sub ...Command) {
++	c, ok := w.later(x0, x1, sub...)
++	if !ok {
++		return
++	}
++	e.put = append(e.put, put{t.number, c})
++	w.drawn = append(w.drawn, shown{t.number, x0, x1})
++	if t.Flat == nil {
++		w.now.Shown++
++	} else {
++		w.now.Flats++
+ 	}
+ }
+ 
+@@ -159,7 +196,7 @@
+ 			return 0, 0
+ 		}
+ 	}
+-	nearer := func(c int) bool { return t.scale(c).at(16) > l.scale(c).at(16) }
++	nearer := func(c int) bool { return t.nearer(l, c) }
+ 	first, last := nearer(x0), nearer(x1-1)
+ 	if first && last {
+ 		return x0, x1
+@@ -176,41 +213,60 @@
+ // outside is above 0 if a point is to the left of the line from a to b by more than 0.18 to 0.25 units.
+ // What lies on a wall may be a little behind it, because positions are rounded.
+ func outside(a, b, p cells.Point) int64 {
+-	dx, dy := b.X-a.X, b.Y-a.Y
+-	return dx*(p.Y-a.Y) - dy*(p.X-a.X) - 2*max(dx, -dx, dy, -dy)
++	d, at := wayTo(wOutsideCorner, b.X-a.X, b.Y-a.Y), wayTo(wOutsideCorner, p.X-a.X, p.Y-a.Y)
++	return hold(wOutside, d.x*at.y-d.y*at.x-2*max(d.x, -d.x, d.y, -d.y))
+ }
+ 
+-func (t *thing) scale(c int) float {
++// nearer tells whether an object is nearer than a line at a column. Both scales have as many bits behind the
++// point as the one that has fewer.
++func (t *thing) nearer(l *line, c int) bool {
++	s := l.s + int64(c-l.at)*l.ds
+ 	if t.Flat == nil {
+-		return t.near
++		return hold(wObjectScale, t.near.at(l.bits)) > s
+ 	}
+-	return t.line.scale(c)
++	o := &t.line
++	r := o.s + int64(c-o.at)*o.ds
++	return r>>max(0, o.bits-l.bits) > s>>max(0, l.bits-o.bits)
+ }
+ 
+-// find tells whether an object is in view, and where.
+-func (w *Walker) find(t *thing) bool {
++// find1 tells whether an object is in view through an opening, and where.
++func (w *Walker) find1(t *thing, o opening) bool {
++	at := w.from(cells.Point{X: int64(t.X), Y: int64(t.Y)})
++	l := &t.line
+ 	if t.Flat == nil {
+-		x, z := w.turned(int64(t.X)<<8-w.cam.X, int64(t.Y)<<8-w.cam.Y)
++		x, z := w.turned(at)
+ 		half := int64(t.DX) << 14
+ 		if z < nearest {
+ 			return false
+ 		}
+-		t.depth, t.left = z, x-half
++		t.depth, t.left = hold(wDepth, z), hold(wObjectEdge, x-half)
+ 		t.near = norm(w.View.FocalY).times(w.View.inverse(norm(z)))
+ 		t.near.e += 12 + 17 - 16
+-		t.line.x0, t.line.x1 = w.column(x-half, z), w.column(x+half, z)
+-		return true
++		l.x0, l.x1 = max(w.column(x-half, z), o.x0), min(w.column(hold(wObjectEdge, x+half), z), o.x1)
++		return l.x0 < l.x1
+ 	}
+ 	a := cells.Point{X: int64(t.X), Y: int64(t.Y)}
+ 	b := cells.Point{X: a.X + int64(t.DX), Y: a.Y + int64(t.DY)}
+-	_, t.depth = w.turned((a.X+b.X)<<7-w.cam.X, (a.Y+b.Y)<<7-w.cam.Y)
+-	ok := false
+-	if t.line, ok = w.project(a, b, false); ok || t.OneSided {
+-		return ok
+-	}
+-	t.behind = true
+-	t.line, ok = w.project(b, a, false)
+-	return ok
++	_, za := w.turned(at)
++	_, zb := w.turned(w.from(b))
++	t.depth = hold(wDepth, (za+zb)>>1)
++	found, ok := w.project(a, b, false)
++	if !ok {
++		if t.OneSided {
++			return false
++		}
++		a, b, t.behind = b, a, true
++		if found, ok = w.project(a, b, false); !ok {
++			return false
++		}
++	}
++	*l = found
++	l.x0, l.x1 = max(l.x0, o.x0), min(l.x1, o.x1)
++	if l.x0 >= l.x1 {
++		return false
++	}
++	w.measure(l, a, b)
++	return true
+ }
+ 
+ // first puts an object first that no other one hides. Which of two is nearer says nothing about a third:
+@@ -233,7 +289,9 @@
+ 
+ // nearer tells whether a hides b, not the other way round.
+ func (w *Walker) nearer(a, b *thing) bool {
++	w.lit.compared++
+ 	w.Compared++
++	w.now.Compared++
+ 	switch {
+ 	case a.line.x0 >= b.line.x1 || b.line.x0 >= a.line.x1:
+ 		return false
+@@ -265,7 +323,8 @@
+ 
+ // towards tells how far a point is on the viewer's side of the line through a flat object.
+ func (flat *thing) towards(p cells.Point) int64 {
+-	d := (p.X-int64(flat.X))*int64(flat.DY) - (p.Y-int64(flat.Y))*int64(flat.DX)
++	at := wayTo(wTowardsCorner, p.X-int64(flat.X), p.Y-int64(flat.Y))
++	d := hold(wTowards, at.x*int64(flat.DY)-at.y*int64(flat.DX))
+ 	if flat.behind {
+ 		return -d
+ 	}
+@@ -279,10 +338,10 @@
+ }
+ 
+ // show puts some columns of an object into the list.
+-func (w *Walker) show(t *thing, room *level.Room, planes *[2]plane, x0, x1 int) {
+-	light := min(max(t.Light+room.Light, 0), 7)
++func (w *Walker) show(t *thing, e *entered, x0, x1 int) {
++	light := min(max(t.Light+e.room.Light, 0), 7)
+ 	if t.Flat != nil {
+-		w.showFlat(t, planes, light, x0, x1)
++		w.showFlat(t, e, light, x0, x1)
+ 		return
+ 	}
+ 	v, img := w.View, &w.Images[t.Picture]
+@@ -293,14 +352,18 @@
+ 		return
+ 	}
+ 	down := norm(int64(img.Rows) << 8).times(v.inverse(norm(int64(rows)))).at(0)
+-	// texel = columns x ((2 x + 1 - w) x depth - w x left) / (w x width)
+-	wide := int64(v.W)
+-	k := norm(int64(img.Columns) << 8).times(v.inverse(norm(wide * int64(t.DX) << 15)))
+-	across := k.times(norm(2 * t.depth)).at(0)
++	// texel = columns x ((2 x + 1 - w) x depth - w x left) / (w x width). Depth and left lose two bits, so that
++	// 32 are enough for objects of up to 512 units.
++	wide, depth, left := int64(v.W), t.depth>>2, t.left>>2
++	k := norm(int64(img.Columns) << 8).times(v.inverse(norm(wide * int64(t.DX) << 13)))
+ 	last := int64(img.Columns)<<8 - 1
+-	u := min(max(k.times(norm((2*int64(x0)+1-wide)*t.depth-wide*t.left)).at(0), 0), last)
+-	for u+int64(x1-1-x0)*across > last {
+-		across--
++	u := min(max(k.times(norm(hold(wSpriteSum, (2*int64(x0)+1-wide)*depth-wide*left))).at(0), 0), last)
++	across := int64(0)
++	if x1-x0 > 1 {
++		across = k.times(norm(2 * depth)).at(0)
++		for u+int64(x1-1-x0)*across > last {
++			across--
++		}
+ 	}
+ 	if t.Mirrored {
+ 		u, across = last-u, -across
+@@ -312,7 +375,9 @@
+ 		d = v.reciprocal(s>>3) >> 3
+ 	}
+ 	shade := min(7, light+d>>v.LightShift) + 1
+-	w.later(x0, x1, command(Sprite, top, bottom, int64(s), down, int64(img.Column)<<8+u, across,
++	hold(wSprite, down)
++	hold(wSprite, across)
++	w.put(t, e, x0, x1, command(Sprite, top, bottom, int64(s), down, int64(img.Column)<<8+u, across,
+ 		int64(img.Slot<<12|img.Row), int64(shade|img.Bank<<8)))
+ }
+ 
+@@ -322,8 +387,8 @@
+ }
+ 
+ // showFlat draws a flat object as far as it is between the floor and the ceiling.
+-func (w *Walker) showFlat(t *thing, planes *[2]plane, light, x0, x1 int) {
+-	l := t.line
++func (w *Walker) showFlat(t *thing, e *entered, light, x0, x1 int) {
++	l, planes := t.line, &e.planes
+ 	l.x0, l.x1 = x0, x1
+ 	at, along := 4*int64(t.Flat.Across), int64(t.Flat.Along)
+ 	if t.behind {
+@@ -338,7 +403,7 @@
+ 		if p.level && edge.level {
+ 			return
+ 		}
+-		higher := func(c int) bool { return p.rowAt(&l, c) > edge.rowAt(&l, c) }
++		higher := func(c int) bool { return p.over(edge, &l, c) }
+ 		if first := higher(x0); first != higher(x1-1) {
+ 			cuts = append(cuts, w.where(&l, func(c int) bool { return higher(c) == first }))
+ 		}
+@@ -358,17 +423,17 @@
+ 		p := w.span(&l, cuts[i], cuts[i+1], near)
+ 		middle := (p.x0 + p.x1 - 1) / 2
+ 		top, bottom := &upper, &lower
+-		if c := &planes[0]; c.class < 0 && c.rowAt(&l, middle) < top.rowAt(&l, middle) {
++		if c := &planes[0]; c.class < 0 && top.over(c, &l, middle) {
+ 			top = c
+ 		}
+-		if f := &planes[1]; f.rowAt(&l, middle) > bottom.rowAt(&l, middle) {
++		if f := &planes[1]; f.over(bottom, &l, middle) {
+ 			bottom = f
+ 		}
+-		if top.rowAt(&l, middle) <= bottom.rowAt(&l, middle) {
++		if !top.over(bottom, &l, middle) {
+ 			continue
+ 		}
+ 		m := w.mapping(&p, at, along)
+ 		words := append([]int64{RowsUpper}, w.texture(&p, m, &t.Flat.Part, int64(t.High), light)...)
+-		w.later(p.x0, p.x1, command(Window), w.head(&p, m, true), w.edges(&p, Top, top, bottom)[0], masked(&t.Flat.Part, words))
++		w.put(t, e, p.x0, p.x1, command(Window), w.head(&p, m, true), w.edges(&p, Top, top, bottom, false)[0], masked(&t.Flat.Part, words))
+ 	}
+ }
+--- a/converter/internal/spec/valid_test.go
++++ b/converter/internal/spec/valid_test.go
+@@ -6,9 +6,6 @@
+ 
+ // valid checks what engine/include/draw.inc asks of whoever writes a list.
+ func valid(v *View, horizon int, images []Image, list []Command) error {
+-	if n := Bytes(list); n > ListBytes {
+-		return fmt.Errorf("the list has %d bytes", n)
+-	}
+ 	later, width := 0, 0
+ 	var x0, n int
+ 	var s, u []int
+--- a/converter/internal/spec/walk.go
++++ b/converter/internal/spec/walk.go
+@@ -3,6 +3,8 @@
+ package spec
+ 
+ import (
++	"math/bits"
++
+ 	"slipway/internal/cells"
+ 	"slipway/internal/level"
+ )
+@@ -17,7 +19,7 @@
+ // and for a view that ends early the one that has ended it.
+ const (
+ 	PieceLimit  = iota // MaxEntered
+-	ListLimit          // ListBytes
++	WorkLimit          // Batch.Budget
+ 	ThingLimit         // MaxLater
+ 	ColumnLimit        // LaterWidth
+ 	Limits
+@@ -58,15 +60,47 @@
+ 	Compared int          // pairs of objects whose order was looked at
+ 	Later    int          // things that are drawn after the walls
+ 	Columns  int          // their columns
++	Spent    int          // work, see Price
++	Batches  []Count      // what each batch was made of
++	From     []int        // for each piece that was entered, the number of the one before it
++	Looked   [][2]int     // and how many sides it has, and in view
++	Deciding int          // number of the piece whose commands are made
+ 	// LabelFor names what is drawn, for Picture.Labels.
+ 	LabelFor func(piece, side int, part Op) int32
+ 
+ 	cam      Camera
+ 	sin, cos int64
+ 	waiting  []opening
+-	drawn    map[int]*[128]bool // columns in which an object is in the list already
++	drawn    []shown // objects that are in the list already
++	pending  []named // commands that are not drawn yet
++	used     int     // their bytes, without what they put off
++	now      *Count
++	entered  map[int]bool // pieces that were entered
++	bound    int          // see Rounds
++	cut      []opening
++	joined   *opening
++	Need     int
++	Choices  []Choice
++	Force    map[int][]Choice
++	Means    *Mean
++	Checks   int      // moments at which a limit can end the walk
++	CutAt    int      // it ends at this one
++	OnCheck  func()   // called at each of them
++	lit      literal
++	CutInfo  [][3]int // near end 1/2 unit, open columns, open pixels
++}
++
++// DrawnThings are the objects that were put off, with their columns.
++func (w *Walker) DrawnThings() (out [][3]int) {
++	for _, d := range w.drawn {
++		out = append(out, [3]int{d.number, d.x0, d.x1})
++	}
++	return out
+ }
+ 
++// shown says in which columns an object is put off.
++type shown struct{ number, x0, x1 int }
++
+ // Work counts what the 3D part of a view is made of.
+ type Work struct {
+ 	Pieces, Sides int // entered, and all of their sides
+@@ -80,46 +114,6 @@
+ 	Things        int // drawn later: objects and see-through walls
+ }
+ 
+-type opening struct {
+-	piece, x0, x1 int
+-	near          int64 // its largest scale
+-}
+-
+-// Walk draws a view.
+-func (w *Walker) Walk(p *Picture, cam Camera) {
+-	w.Picture, w.cam = p, cam
+-	w.List, w.Size, w.Entered, w.Work, w.Most = nil, 2, 0, Work{}, 0
+-	w.Full, w.Reached, w.Gaps, w.LeftOut, w.Later, w.Columns, w.Compared = false, [Limits]bool{}, 0, 0, 0, 0, 0
+-	w.drawn = map[int]*[128]bool{}
+-	w.sin, w.cos = Sine(cam.Angle), Cosine(cam.Angle)
+-	p.Clear(cam.Horizon - 1)
+-	w.waiting = []opening{{cam.Piece, 0, w.View.W, 0}}
+-	for len(w.waiting) > 0 && !w.Full {
+-		w.Most = max(w.Most, len(w.waiting))
+-		best := 0
+-		for i, o := range w.waiting {
+-			if o.near > w.waiting[best].near {
+-				best = i
+-			}
+-		}
+-		o := w.waiting[best]
+-		w.waiting = append(w.waiting[:best], w.waiting[best+1:]...)
+-		if !p.Open(o.x0, o.x1) {
+-			continue
+-		}
+-		if w.Entered == MaxEntered {
+-			w.end(o.piece, PieceLimit)
+-			break
+-		}
+-		w.Entered++
+-		w.enter(o)
+-	}
+-	p.DrawLater()
+-}
+-
+-// fits tells whether that many bytes can be added. There is always room left for end.
+-func (w *Walker) fits(bytes int) bool { return w.Size+bytes+fillBytes <= ListBytes }
+-
+ func command(op Op, words ...int64) Command {
+ 	c := Command{Op: op}
+ 	for i, v := range words {
+@@ -128,18 +122,11 @@
+ 	return c
+ }
+ 
+-func (w *Walker) add(list ...Command) {
+-	w.Size += Bytes(list) - 2
+-	w.List = append(w.List, list...)
+-	for i := range list {
+-		w.Picture.Run(&list[i])
+-	}
+-}
+-
+ // end fills all that is still open with a dark colour, because a limit is reached. Openings are looked into
+-// from the nearest to the farthest, so what is missing is mostly far away. But a floor or a ceiling that goes
+-// on from room to room is drawn only where it ends, so even the part right in front can be missing.
++// in the order in which they were found, so what is missing is mostly far away. But a floor or a ceiling that
++// goes on from room to room is drawn only where it ends, so even the part right in front can be missing.
+ func (w *Walker) end(piece, limit int) {
++	w.need(fillBytes)
+ 	w.Full, w.Reached[limit] = true, true
+ 	w.label(piece, level.None, Close)
+ 	w.dark(piece, 0, w.View.W)
+@@ -167,12 +154,45 @@
+ 
+ func page(class, x0 int) int64 { return int64(pageBase + 2*class + x0&1) }
+ 
+-// turned returns a vector as the camera sees it: to the right, and ahead. The vector has 26 bits
+-// and a sign, the result is 64 times finer.
+-func (w *Walker) turned(dx, dy int64) (x, z int64) {
+-	return (dx*w.sin - dy*w.cos) >> 9, (dx*w.cos + dy*w.sin) >> 9
++// way is how far it is from one place to another: to the east and to the north, in whole 1/8 units.
++//
++// A level can be 8,191 units wide, so the difference of two places can need 17 bits. Then both numbers of a way are
++// halved, half is set, and whoever uses it does without the last bit. That is 1/8 of a unit at more than 4,095.
++type way struct {
++	x, y int64
++	half bool
++}
++
++func wayTo(n Width, x, y int64) way {
++	at := way{x: x, y: y}
++	if x != int64(int16(x)) || y != int64(int16(y)) {
++		at = way{x >> 1, y >> 1, true}
++	}
++	hold(n, at.x)
++	hold(n, at.y)
++	return at
++}
++
++// from is the way from the viewer to a point. The viewer's fraction of 1/8 unit is taken off later.
++func (w *Walker) from(p cells.Point) way { return wayTo(wCorner, p.X-w.cam.X>>8, p.Y-w.cam.Y>>8) }
++
++// turned returns a way as the camera sees it: to the right, and ahead, 1/131,072 unit.
++//
++// Whole 1/8 units are turned, what the viewer's fraction makes is taken off, and the result is halved, unless
++// the way is halved already.
++func (w *Walker) turned(p way) (x, z int64) {
++	fx, fy := w.cam.X&255, w.cam.Y&255
++	x, z = hold(wTurned, p.x*w.sin-p.y*w.cos), hold(wTurned, p.x*w.cos+p.y*w.sin)
++	right, ahead := up8(fx*w.sin-fy*w.cos), up8(fx*w.cos+fy*w.sin)
++	if p.half {
++		return hold(wAhead, x-right>>1), hold(wAhead, z-ahead>>1)
++	}
++	return hold(wAhead, hold(wTurned, x-right)>>1), hold(wAhead, hold(wTurned, z-ahead)>>1)
+ }
+ 
++// up8 is v / 256, rounded up.
++func up8(v int64) int64 { return (v + 255) >> 8 }
++
+ // column returns the first column whose middle is not to the left of a corner. A corner outside of
+ // the view counts as its edge.
+ func (w *Walker) column(x, z int64) int {
+@@ -183,7 +203,7 @@
+ 		return w.View.W
+ 	}
+ 	f := norm(z)
+-	half := (x + z) >> 1
++	half := hold(wSum, x+z) >> 1
+ 	if f.e >= 0 {
+ 		half >>= f.e
+ 	} else {
+@@ -197,27 +217,34 @@
+ type line struct {
+ 	x0, x1 int   // columns
+ 	behind bool  // its left end is behind the viewer
+-	k      float // the scale is k x n
+ 	n, dn  int64 // at column 0, and its step
+ 	m, dm  int64 // m / n is the share of the line that lies to the left of a column
++
++	// The scale at column at, and its step for each column, with bits behind the point. Both have 32 bits, and
++	// all other columns follow from them.
++	at    int
++	bits  int
++	s, ds int64
++	one   bool // it has only this column, and no steps
++	half  bool // its way from end to end is halved, and so are n, dn, m and dm
+ }
+ 
+-func (l *line) scale(c int) float { return l.k.times(norm(l.n + int64(c)*l.dn)) }
++// scaleBits are the bits behind the point of a scale, as long as 32 bits are enough.
++const scaleBits = 12
++
++// scale is the scale of a column, 16.16.
++func (l *line) scale(c int) int64 {
++	return shifted(hold(wScale, l.s+int64(c-l.at)*l.ds), 16-l.bits)
++}
+ 
+-// project looks at a line from a to b. ok is false if it is seen from behind. on makes a line that
+-// goes through the viewer count as one just in front.
++// project looks at a line from a to b: ok is false if it is seen from behind, or is behind the viewer. on makes
++// a line that goes through the viewer count as one just in front.
+ func (w *Walker) project(a, b cells.Point, on bool) (l line, ok bool) {
+-	ex, ey := b.X-a.X, b.Y-a.Y
+-	ax, ay := a.X<<8-w.cam.X, a.Y<<8-w.cam.Y
+-	d := ay*ex - ax*ey
+-	if d == 0 && on {
+-		d = 1
+-	}
+-	if d <= 0 {
++	if !w.faces(a, b, on) {
+ 		return l, false
+ 	}
+-	xa, za := w.turned(ax, ay)
+-	xb, zb := w.turned(b.X<<8-w.cam.X, b.Y<<8-w.cam.Y)
++	xa, za := w.turned(w.from(a))
++	xb, zb := w.turned(w.from(b))
+ 	if za <= 0 && zb <= 0 {
+ 		return l, false
+ 	}
+@@ -228,26 +255,133 @@
+ 	if zb > 0 {
+ 		l.x1 = w.column(xb, zb)
+ 	}
+-	wide := int64(w.View.W)
+-	right, ahead := (ex*w.sin-ey*w.cos)>>8, (ex*w.cos+ey*w.sin)>>8
++	return l, true
++}
++
++// faces tells whether a line from a to b is seen from its right side.
++//
++// The product of whole 1/8 units is right by itself as long as the viewer's fraction, which is below one of
++// them, cannot change the sign. If one of the ways is halved, the fraction does not count.
++func (w *Walker) faces(a, b cells.Point, on bool) bool {
++	from, to := w.from(a), w.from(b)
++	c := hold(wCross, from.y*to.x-from.x*to.y)
++	ex, ey := b.X-a.X, b.Y-a.Y
++	if from.half || to.half || max(c, -c) > max(ex, -ex)+max(ey, -ey) {
++		return c > 0
++	}
++	d := hold(wCrossExact, c<<8-(w.cam.Y&255*ex-w.cam.X&255*ey))
++	return d > 0 || d == 0 && on
++}
++
++// Negative counts lines; those of one column, of several at one end, at both ends, with n not above 0; most columns.
++var Negative [5]int
++
++// FixN keeps n from going below 0.
++var FixN = false
++
++// measure computes the scale and the numbers for the texture of a line that is in view, for the columns that
++// are left of it: x0 to x1 - 1.
++func (w *Walker) measure(l *line, a, b cells.Point) {
++	along := wayTo(wSide, b.X-a.X, b.Y-a.Y)
++	ex, ey, wide := along.x, along.y, int64(w.View.W)
++	right, ahead := hold(wDirection, ex*w.sin-ey*w.cos)>>8, hold(wDirection, ex*w.cos+ey*w.sin)>>8
+ 	l.dn = -2 * ahead
+ 	l.n = wide*right - (1-wide)*ahead
++	from := w.from(a)
++	xa, za := w.turned(from)
+ 	xa, za = xa>>7, za>>7
++	if l.half = along.half; l.half {
++		xa, za = xa>>1, za>>1
++	}
+ 	l.dm = 2 * za
+ 	l.m = (1-wide)*za - wide*xa
+-	l.k = norm(w.View.FocalY / wide).times(w.View.inverse(norm(d)))
+-	return l, true
++	// how far the viewer is from the line, times its length: 1/2,048 unit x 1/8 unit
++	d := hold(wDistance, from.y*ex-from.x*ey)
++	if from.half {
++		d *= 2
++	}
++	d = max(d<<8-(w.cam.Y&255*ex-w.cam.X&255*ey), 1)
++
++	// The scale is n x focal rows / columns / distance: kd x n x 2^(e - 28).
++	f := norm(d)
++	kd, e := 18724*w.View.inverse(f).m>>15, 16-f.e
++	if wide == 128 {
++		e--
++	}
++	c, last := int64(l.x0), int64(l.x1-1)
++	n, dn := l.n+c*l.dn, l.dn
++	if c == last {
++		dn = 0
++	}
++	Negative[0]++
++	if end := l.n + last*l.dn; min(n, end) <= 0 {
++		k := 1
++		if c != last {
++			k = 2
++			if n <= 0 && end <= 0 {
++				k = 3
++			}
++			Negative[4] = max(Negative[4], int(last-c+1))
++		}
++		Negative[k]++
++	}
++	if FixN && n < 0 {
++		n = 0
++		if c == last {
++			l.n -= l.n + c*l.dn // so that the last column has no scale either
++		}
++	}
++	most := int64(0)
++	for _, v := range [3]int64{n, l.n + last*l.dn, dn} {
++		hold(wN, v)
++		most = max(most, v^v>>63)
++	}
++	room := 31 - bits.Len64(uint64(most)) // places by which all of them can be shifted to the left
++	l.at, l.bits, l.one = l.x0, scaleBits, c == last
++	if e > room {
++		l.bits -= e - room
++		e = room
++	}
++	l.s, l.ds = hold(wScale, scaled(shifted(n, e), kd)), hold(wStep, scaled(shifted(dn, e), kd))
++}
++
++// reach is 1/n of a column.
++type reach struct {
++	m int64 // 2^29 / n, once n has 15 bits
++	e int   // places to the left that this took
+ }
+ 
+-// share returns which part of the line lies to the left of a column, 0 to 1.
+-func (w *Walker) share(l *line, c int) float {
+-	n := l.n + int64(c)*l.dn
++// share returns which part of the line lies to the left of a column, 0 to 2^29, and 1/n there.
++func (w *Walker) share(l *line, c int) (int64, reach) {
++	n, m := hold(wN, l.n+int64(c)*l.dn), hold(wM, l.m+int64(c)*l.dm)
+ 	if n <= 0 {
+-		return float{}
++		return 0, reach{16384, 0}
++	}
++	f := norm(n)
++	r := w.View.inverse(f).m
++	// Rounding can give a line a column that it does not reach. Then the share is below 0 or above 1.
++	part := min(max(shifted(m, -f.e), -32767), 32767)
++	return hold(wShare, hold(wShare16, part)*r), reach{r, 16 - f.e - b2i(l.half)}
++}
++
++// a number as a product of the GSU leaves it: m x 2^e
++type slope struct {
++	m int64
++	e int
++}
++
++// times is along x focal rows / n x 2^13.
++func (r reach) times(along int64, v *View) slope {
++	p := along * r.m
++	if v.W == 112 {
++		return slope{p, r.e - 9}
+ 	}
+-	return norm(l.m + int64(c)*l.dm).times(w.View.inverse(norm(n)))
++	return slope{scaled(p, seventh), r.e - 8}
+ }
+ 
++// focal rows are 128 (tall), or 512 / 7 (wide)
++const seventh = 18725 // 2^17 / 7
++
+ // a plane is a floor or a ceiling as it is seen
+ type plane struct {
+ 	height int64 // above the eye at the place of the viewer, 1/2,048 unit
+@@ -262,7 +396,7 @@
+ 	if ceiling {
+ 		z, s, p.paint = r.Ceiling, r.CeilingSlope, r.CeilingPaint
+ 	}
+-	p.height = int64(z)<<8 - w.cam.Z
++	p.height = hold(wPlane, int64(z)<<8-w.cam.Z)
+ 	switch {
+ 	case ceiling && r.Flags&level.SkyCeiling != 0, !ceiling && r.Flags&level.SkyFloor != 0:
+ 		p.class, p.paint.Light = skyClass, -99
+@@ -274,22 +408,77 @@
+ 	}
+ 	p.level = false
+ 	east, north := int64(s.East), int64(s.North)
+-	p.height += ((w.cam.X-int64(s.X)<<8)*east + (w.cam.Y-int64(s.Y)<<8)*north) >> 12
+-	ahead, aside := east*w.cos+north*w.sin, east*w.sin-north*w.cos // 27 bits behind the point
+-	fy, wide := norm(w.View.FocalY), int64(w.View.W)
+-	scale := func(v int64) int64 { return fy.times(norm(v)).at(-27) }
+-	p.d = norm(scale(2 * aside)).times(w.View.inverse(norm(wide))).at(0)
+-	p.row = scale(ahead) - scale(aside) + p.d/2
++	at := wayTo(wPlaneCorner, int64(s.X)-w.cam.X>>8, int64(s.Y)-w.cam.Y>>8)
++	rise := hold(wPlaneSum, (w.cam.X&255*east+w.cam.Y&255*north)>>8-hold(wPlaneSum, at.x*east+at.y*north))
++	if at.half { // the point is far away
++		p.height = hold(wPlane, p.height+rise>>3)
++	} else {
++		p.height = hold(wPlane, p.height+rise>>4)
++	}
++	// The row of a plane that slopes: 27 bits behind the point at first.
++	ahead, aside := hold(wPlaneSum, east*w.cos+north*w.sin), hold(wPlaneSum, east*w.sin-north*w.cos)
++	if w.View.W == 112 {
++		p.d = scaled(aside, seventh) >> 8
++		p.row = ahead>>4 - aside>>4 + p.d>>1
++	} else {
++		aside = scaled(aside, seventh) >> 3
++		p.d = aside >> 6
++		p.row = scaled(ahead, seventh)>>3 - aside + p.d>>1
++	}
++	hold(wPlaneRow, p.row)
++	hold(wPlaneRow, p.d)
++	hold(wPlaneRow, p.row+int64(w.View.W-1)*p.d)
+ 	return p
+ }
+ 
+-// row returns how far above the horizon a plane meets a line at a column, 16.16.
++// highest is the farthest row that a line in the list can have, 16.16.
++const highest = 32000 << 16
++
++// rowAt returns how far above the horizon a plane meets a line at a column, 16.16, but not more than highest.
+ func (p *plane) rowAt(l *line, c int) int64 {
+-	v := norm(p.height).times(l.scale(c)).at(16 - 23)
++	v, ok := p.above(l.s+int64(c-l.at)*l.ds, l.bits)
++	if !ok {
++		return v
++	}
+ 	if !p.level {
+-		v += p.row + int64(c)*p.d
++		v += hold(wPlaneRow, p.row+int64(c)*p.d)
++	}
++	return hold(wRow, min(max(v, -highest), highest))
++}
++
++// above is how many rows a level plane is above the horizon at a scale with so many bits behind the point. If
++// that has more than 32 bits, ok is false, and the row is the highest or the lowest.
++func (p *plane) above(s int64, bits int) (row int64, ok bool) {
++	h, e := p.height, 0
++	for h > 32767 || h < -32768 {
++		h, e = h>>1, e+1
++	}
++	row = shifted(scaled(s, h), 9-bits+e)
++	switch {
++	case row > 1<<31-1:
++		return highest, false
++	case row < -1<<31:
++		return -highest, false
++	}
++	return hold(wRow, row), true
++}
++
++// rowStep is by how much the row of a plane changes from column to column, 16.16. Only its lowest 32 bits
++// count.
++func (p *plane) rowStep(l *line) int64 {
++	step, _ := p.above(l.ds, l.bits)
++	if !p.level && !l.one {
++		step += p.d
++	}
++	return step
++}
++
++// over tells whether one plane is higher than another one at a column of a line.
++func (p *plane) over(q *plane, l *line, c int) bool {
++	if p.level && q.level {
++		return p.height > q.height
+ 	}
+-	return v
++	return p.rowAt(l, c) > q.rowAt(l, c)
+ }
+ 
+ // classEnds are the heights at which the next class begins, in 1/16 unit
+@@ -313,7 +502,7 @@
+ 		height, slope = w.tilt(p, ceiling, x0)
+ 	}
+ 	if c < 0 {
+-		c = class(height)
++		c = class(hold(wPlane, height))
+ 	}
+ 	return append([]int64{colour(p.paint, light) | page(c, x0)<<8}, slope...)
+ }
+@@ -327,19 +516,20 @@
+ 	most := int64(255-v.H)<<16 - 6554
+ 	base := int64(128-w.cam.Horizon) << 16
+ 	last := int64(v.W - 1)
+-	first := base + p.row
+-	ends := [2]int64{min(max(first, 0), most), min(max(first+last*p.d, 0), most)}
++	first := hold(wTilt, base+p.row)
++	ends := [2]int64{min(max(first, 0), most), min(max(hold(wTilt, first+last*p.d), 0), most)}
+ 	half := int64(v.H) << 14
+ 	if ceiling {
+ 		half = -half
+ 	}
+-	truth, drawn := half+p.row+last*p.d/2, half+(ends[0]+ends[1])/2-base
++	truth, drawn := hold(wTilt, half+p.row+last*p.d/2), hold(wTilt, half+(ends[0]+ends[1])/2-base)
+ 	height = p.height
+ 	if (truth > 0) == (half > 0) && (drawn > 0) == (half > 0) && truth != 0 && drawn != 0 && truth != drawn {
+ 		if truth < 0 {
+ 			truth, drawn = -truth, -drawn
+ 		}
+ 		height = norm(height).times(norm(drawn)).times(v.inverse(norm(truth))).at(0)
++		height = min(max(height, -1<<30), 1<<30) // the last class begins far below
+ 	}
+ 	step := norm(ends[1] - ends[0]).times(v.inverse(norm(last)))
+ 	return height, []int64{(ends[0]+step.times(norm(int64(x0))).at(0))>>8 + 128, step.at(-8)}
+--- a/converter/internal/spec/widths.go
++++ b/converter/internal/spec/widths.go
+@@ -0,0 +1,131 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package spec
++
++// Width names a number that the GSU holds in 16 or 32 bits. Go counts in 64 bits, so an overflow on the GSU
++// would stay unseen here if nobody looked. With CheckWidths on, hold notes the largest number of each kind,
++// and those that do not fit.
++type Width int
++
++const (
++	wCorner Width = iota
++	wCross
++	wCrossExact
++	wTurned
++	wAhead
++	wNear
++	wSum
++	wSide
++	wDirection
++	wN
++	wM
++	wShare16
++	wDistance
++	wScale
++	wStep
++	wPart
++	wShare
++	wTexels
++	wTexelsStep
++	wTexelsAt
++	wSlope
++	wPlaneCorner
++	wPlaneSum
++	wPlane
++	wMeet
++	wMeetCorner
++	wPlaneRow
++	wRow
++	wEdge
++	wTilt
++	wClass
++	wFlatEdge
++	wHang
++	wObjectEdge
++	wOutside
++	wOutsideCorner
++	wTowards
++	wTowardsCorner
++	wDepth
++	wObjectScale
++	wSprite
++	wSpriteSum
++	widths
++)
++
++// Widths says what each of them is, and how many bits it has, with its sign.
++var Widths = [widths]struct {
++	Name string
++	Bits int
++}{
++	wCorner:        {"FIND, OBJECTS: way from the viewer to a corner or object, 1/8 unit", 16},
++	wCross:         {"FIND: cross product of two corners as the viewer sees them", 32},
++	wCrossExact:    {"FIND: the same less the viewer's fraction, only near 0", 32},
++	wTurned:        {"FIND: corner turned, before the viewer's fraction is taken off", 32},
++	wAhead:         {"FIND: corner turned, 1/131,072 unit", 32},
++	wNear:          {"FIND: depth of the nearer end of an opening, 1/2 unit", 16},
++	wSum:           {"FIND: right + ahead", 32},
++	wSide:          {"LINE: side from corner to corner, 1/8 unit", 16},
++	wDirection:     {"LINE: side turned, before it is halved 8 times", 32},
++	wN:             {"LINE: n at a column, and its step", 32},
++	wM:             {"MAP: m at a column", 32},
++	wShare16:       {"MAP: m shifted like n", 16},
++	wDistance:      {"LINE: distance of the line x its length, without the fraction", 32},
++	wScale:         {"LINE: s at a column", 32},
++	wStep:          {"LINE: ds", 32},
++	wPart:          {"DECIDE: s of a part and its step, 16.16", 32},
++	wShare:         {"MAP: share of the line left of the near end", 32},
++	wTexels:        {"MAP: u at the near end", 32},
++	wTexelsStep:    {"MAP: step of u x s / 64", 32},
++	wTexelsAt:      {"MAP: u x s / 64 in the first column", 32},
++	wSlope:         {"MAP: texels along x focal length", 32},
++	wPlaneCorner:   {"SLOPES: way from the viewer to the point of a slope, 1/8 unit", 16},
++	wPlaneSum:      {"SLOPES: sum of both products", 32},
++	wPlane:         {"SLOPES: height of a plane above the eye, 1/2,048 unit", 32},
++	wMeet:          {"DECIDE: height of a plane at a corner, both products", 32},
++	wMeetCorner:    {"DECIDE: corner less the point of a slope, 1/8 unit", 16},
++	wPlaneRow:      {"SLOPES: row of a sloping plane, and its step, 16.16", 32},
++	wRow:           {"EDGES: row where a plane meets a line, 16.16", 32},
++	wEdge:          {"EDGES: way from end to end of a line that is limited", 32},
++	wTilt:          {"LOOK: numbers of a sloping gradient", 32},
++	wClass:         {"LOOK: height as its class is found, 1/16 unit", 32},
++	wFlatEdge:      {"DECIDE: height of a level edge, 1/16 unit, enlarged", 32},
++	wHang:          {"LOOK: height that a texture hangs from, less the eye, 1/8 unit", 17},
++	wObjectEdge:    {"OBJECTS: left or right edge of an object", 32},
++	wOutside:       {"OBJECTS: object against a side: both products", 32},
++	wOutsideCorner: {"OBJECTS: object less a corner of its piece, 1/8 unit", 16},
++	wTowards:       {"OBJECTS: object against a flat one: both products", 32},
++	wTowardsCorner: {"OBJECTS: object less the end of a flat one, 1/8 unit", 16},
++	wDepth:         {"OBJECTS: depth of an object", 32},
++	wObjectScale:   {"OBJECTS: scale of an object, 20.12", 32},
++	wSprite:        {"OBJECTS: step and rows of a picture", 16},
++	wSpriteSum:     {"OBJECTS: way from the left edge of an object to a column", 32},
++}
++
++// Held is what was seen of a number.
++type Held struct {
++	Count, Over int64
++	Low, High   int64
++	Where       Camera // of the first one that does not fit
++}
++
++var (
++	CheckWidths bool
++	Seen        [widths]Held
++	looking     Camera
++)
++
++func hold(n Width, v int64) int64 {
++	if CheckWidths {
++		h := &Seen[n]
++		h.Count++
++		h.Low, h.High = min(h.Low, v), max(h.High, v)
++		if most := int64(1) << (Widths[n].Bits - 1); v >= most || v < -most {
++			if h.Over == 0 {
++				h.Where = looking
++			}
++			h.Over++
++		}
++	}
++	return v
++}
+--- a/converter/internal/spec/words.go
++++ b/converter/internal/spec/words.go
+@@ -0,0 +1,211 @@
++package spec
++
++import "slipway/internal/level"
++
++// The attack's own version of the rule "final", written from its words and not from limit.go. All sums are kept as they
++// would be on the GSU, in 16 bits.
++
++// Literal switches it on. Vary changes one thing that the words leave open.
++var Literal bool
++var Vary int
++
++const (
++	_                = iota
++	varyJoinCounts   // 1 an opening that widens another one counts 48, too
++	varyJoinNear     // 2 a widened opening takes the smaller depth
++	varyClosed       // 3 columns that are closed do not count
++	varyShut         // 4 surely shut openings do not count
++	varyEdges        // 5 each edge counts, not each command
++	varyGratePart    // 6 only the see-through part of a widened opening counts its pixels
++	varyFloorEach    // 7 pixels are rounded down for each opening
++	varyDropEarly    // 8 an opening without an open column is not queued
++	varySort         // 9 another order of the comparisons
++	varyNowStays     // 10 the 64 a side are kept until the batch is drawn, and tested before the later parts are added (no change expected)
++	varyIllegalLines // 11 lines of level planes do not count as sloping
++	varyJoinOld      // 12 the older of two entries is widened
++	varyFarFloor     // 13 far wall: scale by an exact division
++	varyFront        // 14 as the code: an entry that was picked but not entered counts as the oldest from then on
++	varyNoNow        // 15 the 64 a side are never counted
++	varyLeftOut      // 16 things without a place count, too
++	varyFirstQueued  // 17 the first opening of the view counts 48
++	varyWidestOpen   // 18 widest: only open columns count
++)
++
++type literal struct {
++	sum                       uint16 // all that is counted for good
++	pixels, sides             uint16 // of the batch at work
++	textures, lines, laterSum uint16
++	columns, head             int // of the walls and openings of the batch; of the last head in the wall list
++	compared                  int
++	wide                      bool // a sum did not fit 16 bits
++	ages                      int
++	most                      int
++}
++
++func (w *Walker) wordsAdd(v int) {
++	s := int(w.lit.sum) + v
++	if s > 65535 {
++		w.lit.wide = true
++		s = 65535
++	}
++	w.lit.sum = uint16(s)
++	w.lit.most = max(w.lit.most, s)
++}
++
++// Wide tells whether a sum did not fit into 16 bits, and the largest one.
++func (w *Walker) Wide() (bool, int) { return w.lit.wide, w.lit.most }
++
++// wordsBatch closes the sums of the last batch and begins a new one.
++func (w *Walker) wordsBatch() {
++	b := &w.lit
++	w.wordsAdd(int(b.pixels) * 3 >> 4)
++	w.wordsAdd(int(b.textures))
++	w.wordsAdd(24 * int(b.lines))
++	w.wordsAdd(int(b.laterSum))
++	w.wordsAdd(b.compared >> 1)
++	b.pixels, b.sides, b.textures, b.lines, b.laterSum, b.compared = 0, 0, 0, 0, 0, 0
++	b.columns = 0
++}
++
++func (w *Walker) wordsSum() int {
++	b := &w.lit
++	now := 64 * int(b.sides)
++	if Vary == varyNoNow {
++		now = 0
++	}
++	s := int(b.sum) + int(b.pixels)*3>>4 + now
++	b.most = max(b.most, s)
++	return s
++}
++
++func (w *Walker) wordsPixels(o *opening) {
++	if !o.grate {
++		return
++	}
++	n := 0
++	for x := o.x0; x < o.x1; x++ {
++		if Vary == varyGratePart && len(o.seen) > 0 {
++			in := false
++			for _, r := range o.seen {
++				in = in || x >= r[0] && x < r[1]
++			}
++			if !in {
++				continue
++			}
++		}
++		if h := w.Picture.bottom[x] - w.Picture.top[x]; h > 0 {
++			n += h
++		}
++	}
++	if Vary == varyFloorEach {
++		w.wordsAdd(n * 3 >> 4)
++		return
++	}
++	w.lit.pixels += uint16(n)
++}
++
++func (w *Walker) wordsPiece(e *entered) {
++	if Vary == varyFirstQueued && w.Entered == 1 {
++		w.wordsAdd(48)
++	}
++	w.wordsAdd(4 * len(e.Objects))
++	for _, i := range e.sides {
++		s := &e.Sides[i]
++		if s.Kind == level.Cut {
++			continue
++		}
++		w.lit.sides++
++		n := e.lines[i].x1 - e.lines[i].x0
++		if Vary == varyClosed {
++			n = 0
++			for x := e.lines[i].x0; x < e.lines[i].x1; x++ {
++				n += b2i(w.Picture.top[x] < w.Picture.bottom[x])
++			}
++		}
++		if Vary == varyShut && s.Next != level.None && surelyShut(e.room, &w.Level.Rooms[w.Level.Pieces[s.Next].Room]) {
++			n = 0
++			w.lit.sides--
++		}
++		w.wordsAdd(2 * n)
++		w.lit.columns += n
++	}
++}
++
++// wordsCommand counts what is put into the wall list. What Later puts off lies in Sub.
++func (w *Walker) wordsCommand(c *Command) {
++	switch c.Op {
++	case Wall, Plain, Bare:
++		w.lit.head = int(c.W[0] >> 8)
++	case Upper, Lower, Flipped:
++		w.lit.textures += uint16(24 + 2*w.lit.head)
++	case TopLines, BottomLines:
++		w.lit.lines++
++		if Vary == varyEdges {
++			w.lit.lines++
++		}
++	case Later:
++		w.lit.laterSum += 48 + 8*(c.W[0]>>8)
++	}
++}
++
++func (w *Walker) pickLiteral() {
++	broad := w.wordsSum() >= Look.Soft
++	best := 0
++	width := func(o *opening) (n int) {
++		if Vary != varyWidestOpen {
++			return o.x1 - o.x0
++		}
++		for x := o.x0; x < o.x1; x++ {
++			n += b2i(w.Picture.top[x] < w.Picture.bottom[x])
++		}
++		return n
++	}
++	for i := range w.waiting {
++		a, b := &w.waiting[i], &w.waiting[best]
++		if broad {
++			if width(a) > width(b) || width(a) == width(b) && a.age < b.age {
++				best = i
++			}
++		} else if a.near < b.near || a.near == b.near && a.age < b.age {
++			best = i
++		}
++	}
++	w.waiting[0], w.waiting[best] = w.waiting[best], w.waiting[0] // the place in the slice has no meaning here, only age
++	if Vary == varyFront {
++		w.waiting[0].age = -len(w.Batches)*1000 - w.now.Tested
++	}
++}
++
++func (w *Walker) joinLiteral(piece, x0, x1 int) bool {
++	best := -1
++	for i := range w.waiting {
++		o := &w.waiting[i]
++		if o.piece == piece && (o.x1 == x0 || o.x0 == x1) {
++			if best < 0 || (o.age > w.waiting[best].age) != (Vary == varyJoinOld) {
++				best = i
++			}
++		}
++	}
++	if best < 0 {
++		return false
++	}
++	o := &w.waiting[best]
++	if o.grate {
++		o.seen = append(o.seen, [2]int{o.x0, o.x1})
++	}
++	o.x0, o.x1 = min(o.x0, x0), max(o.x1, x1)
++	w.joined = o
++	return true
++}
++
++// firstOther finds the same first object with other comparisons where all agree: it goes on from where it changed.
++func (w *Walker) firstOther(seen []thing) {
++	for tries, i := 0, 1; i < len(seen) && tries < len(seen)*len(seen); tries++ {
++		if w.nearer(&seen[i], &seen[0]) {
++			seen[0], seen[i] = seen[i], seen[0]
++			i = 1
++			continue
++		}
++		i++
++	}
++}
+--- a/converter/internal/stats/look.go
++++ b/converter/internal/stats/look.go
+@@ -17,7 +17,7 @@
+ // The limits of a view, in the order in which they are printed.
+ const (
+ 	Pieces  = spec.PieceLimit
+-	List    = spec.ListLimit
++	List    = spec.WorkLimit // the budget; a full list is drawn and no limit any more
+ 	Things  = spec.ThingLimit
+ 	Columns = spec.ColumnLimit
+ 	limits  = spec.Limits
+--- a/converter/internal/views/lists/main.go
++++ b/converter/internal/views/lists/main.go
+@@ -19,6 +19,7 @@
+ import (
+ 	"bufio"
+ 	"encoding/binary"
++	"encoding/json"
+ 	"fmt"
+ 	"math/rand"
+ 	"os"
+@@ -85,6 +86,13 @@
+ 		return err
+ 	}
+ 	picture := spec.NewPicture(view, bank)
++	budget, _ := strconv.Atoi(os.Getenv("SLIPWAY_BUDGET"))
++	if rule := os.Getenv("LOOK_RULE"); rule != "" {
++		if err := json.Unmarshal([]byte(rule), &spec.Look); err != nil {
++			return err
++		}
++		spec.Look.On, spec.FillPage = true, 0xA0
++	}
+ 	for i, l := range episode.Levels {
+ 		for open, l := range []*level.Level{l, views.Opened(l)} {
+ 			walker := &spec.Walker{View: view, Level: l, Images: images}
+@@ -94,7 +102,12 @@
+ 			for k := range (count + 1 - open) / 2 {
+ 				walker.Phase, walker.Now = k, current(l, gone, rnd)
+ 				cam := places.Next(view)
++				spec.Batch.Budget = budget
+ 				walker.Walk(picture, cam)
++				if walker.Size > 8192 { // the test ROM has no room for it
++					spec.Batch.Budget = 4000
++					walker.Walk(picture, cam)
++				}
+ 				words := spec.Pack(walker.List)
+ 				head := []uint32{uint32(i), uint32(open), uint32(cam.Horizon), uint32(len(words))}
+ 				if err := write(head, small(walker.Work), small(picture.Counts), words, picture.Pixels); err != nil {
+--- a/tests/emu/test_walk.py
++++ b/tests/emu/test_walk.py
+@@ -34,7 +34,7 @@
+ GRP = os.environ.get("SLIPWAY_GRP")
+ COUNTS = [int(os.environ.get("SLIPWAY_VIEWS") or n) for n in (90, 30)]
+ SEED, SHAPES = 1, test_draw.SHAPES
+-CHUNK, JOBS = 90, 8             # views for each process, and processes at a time
++CHUNK, JOBS = 90, int(os.environ.get('SLIPWAY_JOBS') or 2)             # views for each process, and processes at a time
+ VIEW_BANK = build.VIEWS["wide"]         # of the test ROM; the converter's textures lie below
+ # numbers that the Go program gives for each view, in the order of spec.Work and spec.Counts
+ WORK = "pieces sides seen openings walls plains lines slopes fills objects things".split()

@@ -1,0 +1,71 @@
+[
+ {
+  "Name": "final",
+  "Limits": {
+   "Queued": 48,
+   "Texture": 24,
+   "TexCol": 32,
+   "Columns": 512,
+   "Object": 4,
+   "Later": 48,
+   "PutColumn": 128,
+   "Line": 24,
+   "Cover": 24,
+   "Compare": 50,
+   "Now": 64,
+   "Broad": 32,
+   "Fill": 3,
+   "Depth": true,
+   "Table": true,
+   "Hard": 7100,
+   "Soft": 6300,
+   "Widest": true
+  }
+ },
+ {
+  "Name": "lower",
+  "Limits": {
+   "Queued": 48,
+   "Texture": 24,
+   "TexCol": 32,
+   "Columns": 512,
+   "Object": 4,
+   "Later": 48,
+   "PutColumn": 128,
+   "Line": 24,
+   "Cover": 24,
+   "Compare": 50,
+   "Now": 64,
+   "Broad": 32,
+   "Fill": 3,
+   "Depth": true,
+   "Table": true,
+   "Hard": 6000,
+   "Soft": 5200,
+   "Widest": true
+  }
+ },
+ {
+  "Name": "nearest",
+  "Limits": {
+   "Queued": 48,
+   "Texture": 24,
+   "TexCol": 32,
+   "Columns": 512,
+   "Object": 4,
+   "Later": 48,
+   "PutColumn": 128,
+   "Line": 24,
+   "Cover": 24,
+   "Compare": 50,
+   "Now": 64,
+   "Broad": 32,
+   "Fill": 3,
+   "Depth": true,
+   "Table": true,
+   "Hard": 7100,
+   "Soft": 0,
+   "Widest": false
+  }
+ }
+]
